@@ -1226,8 +1226,24 @@ function setPanelMode(mode) {
   $("pShow").classList.add("hidden");
   if (game) renderToolbar();
 }
+function boardDetails() {
+  return [
+    "Board: Jeopardy Review",
+    "Bridge: " + (bridge.on ? "connected, extension " + (bridge.version || "?") : "not connected"),
+    "Teams: " + (game ? game.teams.map(t => t.name).join(", ") : "-"),
+    "Screen: " + (game ? game.screen : "-") + " | buzzin locked: " + bridge.locked,
+    "",
+    "--- RECENT BUZZER EVENTS (newest last) ---",
+    bridgeLog.length ? bridgeLog.join("\n") : "(none yet)"
+  ].join("\n");
+}
 $("pDump").onclick = () => {
-  if (!bridge.on) { appAlert("The Buzzin Bridge extension isn't connected, so there are no details to copy."); return; }
+  if (!bridge.on) {
+    $("dumpText").value = boardDetails();
+    $("dumpCopy").textContent = "Copy";
+    $("dumpDlg").showModal();
+    return;
+  }
   sendBridge("dump");
 };
 $("dumpClose").onclick = () => $("dumpDlg").close();
@@ -1741,7 +1757,7 @@ function openTile(c, r) {
   if (!game.revealed[c]) game.revealed[c] = true;
   game.current = { c, r, value: game.board.values[r] };
   game.cue = false;
-  game.tried = [];
+  game.tried = []; game.usedBuzz = [];
   game.dd = null;
   persistGame();
   if (bridge.on) lockAndClear();
@@ -1803,6 +1819,7 @@ function currentBuzz() {
   for (let k = 0; k < bridge.buzzes.length; k++) {
     const text = bridge.buzzes[k], idx = matchTeam(text);
     if (idx >= 0 && game.tried.includes(idx)) continue;
+    if ((game.usedBuzz || []).includes(normName(text))) continue;
     const gm = text.match(/\+?\s*(\d+(?:\.\d+)?)\s*s\b/);
     return { text, idx, first: k === 0, gap: gm && k > 0 ? "+" + gm[1] + "s" : "" };
   }
@@ -2112,6 +2129,11 @@ function wireScoring(fromQuestion) {
   });
   document.querySelectorAll("[data-no]").forEach(b => b.onclick = () => {
     const i = +b.dataset.no;
+    // retire the buzz showing in the bar, even if its buzzin name didn't match a team,
+    // so the next team's buzz can take its place
+    const shown = currentBuzz();
+    if (shown) (game.usedBuzz = game.usedBuzz || []).push(normName(shown.text));
+    logBridge("marked " + game.teams[i].name + " wrong" + (shown ? " (bar showed: " + shown.text + ")" : ""));
     setCue(false);
     snapshot();
     const before = game.teams[i].score, pts = pointsNow();
@@ -2416,7 +2438,7 @@ function endPractice() {
   Object.assign(game, p.saved);
   undoStack = p.undo; redoStack = p.redo;
   game.practice = null;
-  game.screen = "board"; game.current = null; game.tried = []; game.cue = false; game.dd = null;
+  game.screen = "board"; game.current = null; game.tried = []; game.usedBuzz = []; game.cue = false; game.dd = null;
   if (bridge.on) lockAndClear();
   render();
 }
@@ -2475,7 +2497,7 @@ function practiceGo(i) {
     sendBridge("lock");
   } else {
     game.current = { c: -1, r: -1, value: PRACTICE_VALUE, practice: true };
-    game.tried = []; game.cue = false; game.dd = null;
+    game.tried = []; game.usedBuzz = []; game.cue = false; game.dd = null;
     game.screen = "question";
     p.qPhase = "locked";
     if (bridge.on) lockAndClear();
@@ -2690,7 +2712,15 @@ function lockAndClear() {
   sendBridge("clear");
   setTimeout(() => sendBridge("lock"), 150);
 }
+// Recent buzzer events, shown in the Details box for troubleshooting
+const bridgeLog = [];
+function logBridge(msg) {
+  const t = new Date();
+  bridgeLog.push(t.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) + "  " + msg);
+  if (bridgeLog.length > 40) bridgeLog.shift();
+}
 function sendBridge(cmd, extra) {
+  if (cmd !== "hello" && cmd !== "dump") logBridge("board -> buzzin: " + cmd + (game ? "  (screen: " + game.screen + ")" : ""));
   const w = $("buzzFrame").contentWindow;
   if (w) w.postMessage(Object.assign({ source: "jeopardy-board", cmd }, extra || {}), "https://buzzin.live");
 }
@@ -2728,6 +2758,7 @@ window.addEventListener("message", e => {
     if (game) renderToolbar();
   }
   if (d.type === "state") {
+    logBridge("buzzin: " + (d.locked ? "Locked" : "Unlocked"));
     bridge.locked = !!d.locked;
     if (bridge.locked && qTimer && !qTimer.done) stopQTimer(); // buzzers locked before time ran out
     if (!bridge.locked && Date.now() < bridge.holdUntil) { sendBridge("lock"); return; }
@@ -2738,6 +2769,7 @@ window.addEventListener("message", e => {
     refreshBuzzUI();
   }
   if (d.type === "buzzes") {
+    logBridge("buzzin buzz list: " + (Array.isArray(d.list) && d.list.length ? d.list.join(" | ") : "(empty)"));
     bridge.buzzes = Array.isArray(d.list) ? d.list.map(String) : [];
     if (bridge.awaitClear && !bridge.buzzes.length) bridge.awaitClear = false;
     if (qTimer && !qTimer.done && bridge.buzzes.length && game && game.screen === "question" && currentBuzz()) stopQTimer(); // someone buzzed
@@ -2751,7 +2783,7 @@ window.addEventListener("message", e => {
     refreshBuzzUI();
   }
   if (d.type === "dump") {
-    $("dumpText").value = d.text || "";
+    $("dumpText").value = boardDetails() + "\n\n" + (d.text || "");
     $("dumpCopy").textContent = "Copy";
     $("dumpDlg").showModal();
   }
