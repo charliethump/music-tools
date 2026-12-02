@@ -734,8 +734,53 @@ const layoutOf = c => DATA.layouts[c.layout];
 function spotGeo(c, id) { const L = layoutOf(c); return L && L.spots.find(s => s.id === id); }
 function activeSpots(c) { return c.spots.map(s => Object.assign({}, spotGeo(c, s.id) || {}, s)).filter(s => s.x != null); }
 const latest = c => c.versions[c.versions.length - 1] || null;
+/* Version labels: a shuffle (or any full change) is a whole number, v5.
+   Moving students by hand makes v5.1, then v5.2 on a later day. Once more
+   than MAX_MINOR_MOVES students sit somewhere other than in v5, the edit
+   becomes the next whole version, v6. */
+const MAX_MINOR_MOVES = 6;
+function vLabel(v) { return v ? (v.sub ? `${v.n}.${v.sub}` : `${v.n}`) : ''; }
+function revisedText(v) {
+  if (!v) return '';
+  if (v.editOf == null || !v.sub) return `Revised ${fmtDate(v.date)}`;
+  const base = v.baseDate || v.date;
+  return base === v.date ? `Revised and edited ${fmtDate(v.date)}` : `Revised ${fmtDate(base)} and edited ${fmtDate(v.date)}`;
+}
+function movedCount(a, b) {   // students whose spot differs between two assignments
+  const wa = {}, wb = {};
+  for (const k in a) wa[a[k]] = k; for (const k in b) wb[b[k]] = k;
+  const ids = new Set([...Object.keys(wa), ...Object.keys(wb)]);
+  let n = 0; for (const id of ids) if (wa[id] !== wb[id]) n++;
+  return n;
+}
+/* The version that hand moves go into. Moves on the same day keep adding to
+   the same edit; a new day starts the next .1, .2 ... */
+function editVersion(c) {
+  const cur = latest(c);
+  if (!cur || !Object.keys(cur.assign || {}).length) return ensureVersion(c);
+  if (cur.editOf != null && cur.date === todayISO()) return cur;
+  const baseN = cur.n;
+  const base = c.versions.filter(v => v.n === baseN && !v.sub && v.editOf == null).pop()
+    || c.versions.filter(v => v.n === baseN && !v.sub).pop() || cur;
+  const sub = Math.max(0, ...c.versions.filter(v => v.n === baseN).map(v => v.sub || 0)) + 1;
+  const v = {n: baseN, sub, date: todayISO(), baseDate: base.date, assign: JSON.parse(JSON.stringify(cur.assign)), by: 'edit', editOf: baseN, edited: true};
+  c.versions.push(v);
+  return v;
+}
+function settleEdit(c, v) {   // after a move: v5.x, or v6 once more than 6 students have moved
+  if (v.editOf == null) return;
+  const base = c.versions.filter(x => x.n === v.editOf && !x.sub && x !== v && x.editOf == null).pop()
+    || c.versions.filter(x => x.n === v.editOf && !x.sub && x !== v).pop();
+  if (!base) return;
+  const moved = movedCount(base.assign, v.assign);
+  if (moved > MAX_MINOR_MOVES) {
+    if (v.sub) { v.full = v.sub; delete v.sub; v.n = v.editOf + 1; v.note = `More than ${MAX_MINOR_MOVES} students moved`; toast(`More than ${MAX_MINOR_MOVES} students have moved, so this is now v${v.n}.`); }
+  } else if (!v.sub && v.full) {
+    v.sub = v.full; delete v.full; v.n = v.editOf; delete v.note; toast(`Back to ${MAX_MINOR_MOVES} or fewer moves, so this is v${vLabel(v)} again.`);
+  }
+}
 function shownVersion(c) {
-  if (UI.viewVersion != null) return c.versions.find(v => v.n === UI.viewVersion) || latest(c);
+  if (UI.viewVersion != null) return c.versions.find(v => vLabel(v) === UI.viewVersion) || latest(c);
   return latest(c);
 }
 const studentById = (c, id) => c.students.find(s => s.id === id);
@@ -834,7 +879,7 @@ function renderStage(c, version, opts = {}) {
     html += `<div class="${cls}" data-spot="${esc(g.id)}" style="left:${g.x}%;top:${g.y}%;min-width:${Math.max(g.w || 8, 5) * .8}%;font-size:${fs};flex-direction:column">${inner}${badges}</div>`;
   }
   if (version) {
-    html += `<div class="st-ver" style="color:${ink}">v${version.n}</div><div class="st-rev" style="color:${ink}">Revised ${fmtDate(version.date)}</div>`;
+    html += `<div class="st-ver" style="color:${ink}">v${vLabel(version)}</div><div class="st-rev" style="color:${ink}">${revisedText(version)}</div>`;
   }
   if (c.caption) html += `<div class="st-cap">${esc(c.caption)}</div>`;
   el.innerHTML = html;
@@ -1295,7 +1340,8 @@ function doShuffle() {
 function undoShuffle() {
   const c = curClass(); const v = latest(c);
   if (!v || v.by !== 'shuffle') return;
-  if (!confirm(`Delete v${v.n} and go back to v${v.n - 1}? Rotation turns from this shuffle will be undone too.`)) return;
+  const prev = c.versions[c.versions.length - 2];
+  if (!confirm(`Delete v${vLabel(v)} and go back to ${prev ? 'v' + vLabel(prev) : 'no chart'}? Rotation turns from this shuffle will be undone too.`)) return;
   c.versions.pop();
   if (v.rotBefore !== undefined) c.rotation = v.rotBefore;
   save(); renderClass();
@@ -1424,7 +1470,7 @@ function renderHome() {
       const uns = unseated(c).length;
       html += `<div class="card" data-act="open" data-id="${c.id}"><div class="thumb" data-thumb="${c.id}"></div><div class="meta">
         <div class="t">${esc(c.title)}</div>
-        <div class="d">${esc(schedText(c))}<br>${v ? `v${v.n} &middot; ${fmtDate(v.date)}` : 'No chart yet'} &middot; ${activeStudents(c).length} students</div>
+        <div class="d">${esc(schedText(c))}<br>${v ? `v${vLabel(v)} &middot; ${fmtDate(v.date)}` : 'No chart yet'} &middot; ${activeStudents(c).length} students</div>
         <div style="margin-top:5px">${auto && auto.c === c ? '<span class="pill now">Now</span>' : ''}${c.bop && c.bop.enabled ? '<span class="pill">Bop or Flop</span>' : ''}${unl ? `<span class="pill warn">${unl} not linked to roster</span>` : ''}${pendingFor(c).length ? `<span class="pill warn">${pendingFor(c).length} rules to review</span>` : ''}${uns ? `<span class="pill warn">${uns} unseated</span>` : ''}</div>
       </div></div>`;
     }
@@ -1474,7 +1520,7 @@ function renderClass() {
   if (!c) { renderHome(); return; }
   show('class');
   const v = latest(c);
-  const viewingOld = UI.viewVersion != null && v && UI.viewVersion !== v.n;
+  const viewingOld = UI.viewVersion != null && v && UI.viewVersion !== vLabel(v);
   const isBop = bopActive(c);
   const tools = $('#classTools');
   tools.innerHTML = `<button class="tb" data-act="prevClass" title="Previous class (Page Up)">&larr;</button>
@@ -1568,26 +1614,28 @@ function dropIfEmpty(c, v, spotId) {
   c.spots = c.spots.filter(s => s.id !== spotId);
 }
 function swapClick(c, spotId) {
-  const v = ensureVersion(c);
+  let v = latest(c) || ensureVersion(c);
   const isSpot = id => c.spots.some(s => s.id === id);
   if (!UI.pick) {
     if (!isSpot(spotId) || !v.assign[spotId]) return;
     UI.pick = {spot: spotId, student: v.assign[spotId]};
   } else if (!UI.pick.spot) {
     // placing an unseated student
+    v = editVersion(c);
     if (!isSpot(spotId)) addSpot(c, spotId);
     const other = v.assign[spotId];
     v.assign[spotId] = UI.pick.student;
     UI.pick = other ? {spot: null, student: other} : null;
-    v.edited = true; save();
+    v.edited = true; settleEdit(c, v); save();
   } else {
     if (spotId !== UI.pick.spot) {
+      v = editVersion(c);
       if (!isSpot(spotId)) addSpot(c, spotId);
       const from = UI.pick.spot;
       const a = v.assign[from], b = v.assign[spotId];
       if (b) v.assign[from] = b; else { delete v.assign[from]; dropIfEmpty(c, v, from); }
       v.assign[spotId] = a;
-      v.edited = true; save();
+      v.edited = true; settleEdit(c, v); save();
     }
     UI.pick = null;
   }
@@ -1809,18 +1857,18 @@ function drHistory(c) {
     const songs = c.bop ? c.bop.songs.filter(s => s.suggestedBy && s.suggestedBy.kind === 'student' && s.suggestedBy.id === id) : [];
     stu = `<div class="dsec"><h3>${esc(names[id])}: where they have sat</h3>
       <div class="chips" style="margin-bottom:8px">${Object.entries(zoneCount).map(([z, n]) => `<span class="zchip"><b>${esc(z)}</b>: ${n}</span>`).join('')}${Object.entries(bandCount).map(([z, n]) => `<span class="zchip">${esc(z)}: ${n}</span>`).join('')}</div>
-      <div class="vlist">${rows.map(r => `<div class="vitem" data-act="viewVersion" data-n="${r.v.n}"><div data-hthumb="${r.v.n}" data-hl="${r.sp || ''}"></div><div class="cap"><b>v${r.v.n}</b><span>${r.g ? esc(r.g.label) : 'not seated'}</span></div></div>`).join('')}</div>
+      <div class="vlist">${rows.map(r => `<div class="vitem" data-act="viewVersion" data-n="${vLabel(r.v)}"><div data-hthumb="${vLabel(r.v)}" data-hl="${r.sp || ''}"></div><div class="cap"><b>v${vLabel(r.v)}</b><span>${r.g ? esc(r.g.label) : 'not seated'}</span></div></div>`).join('')}</div>
       ${songs.length ? `<h3 style="margin-top:14px">Songs suggested</h3>${songs.map(s => `<div class="small">${fmtDate(s.date)}: "${esc(s.song)}" by ${esc(s.artist)}</div>`).join('')}` : ''}
       <div class="row" style="margin-top:10px"><button class="btn sm" data-act="histStudent" data-id="">Back to all versions</button></div></div>`;
   }
   const versions = `<div class="dsec"><h3>All versions (${c.versions.length})</h3>
-    <div class="vlist">${vs.map(v => `<div class="vitem ${UI.viewVersion === v.n || (UI.viewVersion == null && v === cur) ? 'cur' : ''}" data-act="viewVersion" data-n="${v.n}"><div data-hthumb="${v.n}"></div><div class="cap"><b>v${v.n}</b><span>${fmtDate(v.date)}${v.edited ? ' &middot; edited' : ''}</span></div></div>`).join('')}</div>
+    <div class="vlist">${vs.map(v => `<div class="vitem ${UI.viewVersion === vLabel(v) || (UI.viewVersion == null && v === cur) ? 'cur' : ''}" data-act="viewVersion" data-n="${vLabel(v)}"><div data-hthumb="${vLabel(v)}"></div><div class="cap"><b>v${vLabel(v)}</b><span>${fmtDate(v.date)}${v.editOf != null ? ' &middot; moves' : v.edited ? ' &middot; edited' : ''}</span></div></div>`).join('')}</div>
     <p class="note">Click a version to show it on the big chart.</p></div>`;
   return `<div class="dsec"><h3>Student history</h3><select class="inp" data-act="histStudent" style="width:100%"><option value="">Pick a student...</option>${c.students.slice().sort((a, b) => names[a.id].localeCompare(names[b.id])).map(s => `<option value="${s.id}" ${UI.histStudent === s.id ? 'selected' : ''}>${esc(names[s.id])}${s.active ? '' : ' (left)'}</option>`).join('')}</select></div>` + (stu || versions);
 }
 function fillHistoryThumbs(c) {
   for (const el of $$('[data-hthumb]', $('#drawerBody'))) {
-    const v = c.versions.find(x => x.n === Number(el.dataset.hthumb));
+    const v = c.versions.find(x => vLabel(x) === el.dataset.hthumb);
     el.appendChild(renderStage(c, v, {width: 186, highlight: el.dataset.hl || null}));
   }
 }
@@ -2636,8 +2684,8 @@ document.addEventListener('click', async (e) => {
     case 'tab': openDrawer(a.dataset.tab); break;
     case 'closeDrawer': closeDrawer(); break;
     case 'backToCurrent': UI.viewVersion = null; renderClass(); renderDrawer(); break;
-    case 'restoreVersion': { const v = shownVersion(c); const cur = latest(c); c.versions.push({n: cur.n + 1, date: todayISO(), assign: JSON.parse(JSON.stringify(v.assign)), by: 'restore', note: 'Restored from v' + v.n}); UI.viewVersion = null; save(); renderClass(); renderDrawer(); break; }
-    case 'viewVersion': { const n = Number(a.dataset.n); UI.viewVersion = latest(c).n === n ? null : n; renderClass(); renderDrawer(); break; }
+    case 'restoreVersion': { const v = shownVersion(c); const cur = latest(c); c.versions.push({n: cur.n + 1, date: todayISO(), assign: JSON.parse(JSON.stringify(v.assign)), by: 'restore', note: 'Restored from v' + vLabel(v)}); UI.viewVersion = null; save(); renderClass(); renderDrawer(); break; }
+    case 'viewVersion': { const n = a.dataset.n; UI.viewVersion = vLabel(latest(c)) === n ? null : n; renderClass(); renderDrawer(); break; }
     case 'histStudent': UI.histStudent = a.dataset.id || null; renderDrawer(); break;
     case 'setTool': UI.tool = UI.tool === a.dataset.tool ? 'none' : a.dataset.tool; UI.sel.clear(); UI.nbSpot = null; renderStageArea(); renderDrawer(); break;
     case 'zoneAdd': case 'zoneRemove': {
