@@ -39,6 +39,22 @@
   table.keytable input[type=text]{width:100%;padding:3px 6px;border:1px solid var(--line);border-radius:4px}
   table.keytable input[type=number]{width:64px;padding:3px 4px;border:1px solid var(--line);border-radius:4px}
   .hint{color:var(--muted);font-size:13px;margin:6px 0 10px}
+  /* ---------- roster ---------- */
+  .rtools{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:4px 0 10px}
+  .rtools input[type=number]{width:60px;padding:4px 6px;border:1px solid var(--line);border-radius:6px}
+  .rtools .btn{padding:4px 10px;font-size:13px}
+  .rcount{color:var(--muted);font-size:13px}
+  .rgroup{margin-bottom:10px}
+  .rgroup h4{margin:6px 0 4px;font-size:13px;display:flex;align-items:center;gap:6px;cursor:pointer;width:max-content}
+  .rlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:2px 14px}
+  .rlist label{display:flex;align-items:center;gap:6px;padding:3px 6px;border-radius:5px;cursor:pointer}
+  .rlist label:hover{background:var(--soft)}
+  .rlist label.on{background:#e6eef9}
+  .rlist .rpct{margin-left:auto;color:var(--muted);font-size:12px}
+  .sheet .pick{position:absolute;top:8px;left:10px;font-size:13px;display:flex;align-items:center;gap:6px;background:#fff;border:1px solid var(--line);border-radius:6px;padding:3px 8px;cursor:pointer}
+  .sheet.on .pick{border-color:var(--accent);background:#e6eef9}
+  #sheets.picking .sheet:not(.on){opacity:.35}
+  #sheets.picking .sheet:not(.on):hover{opacity:.7}
   /* ---------- drop zone ---------- */
   #drop{max-width:640px;margin:60px auto;background:var(--panel);border:2px dashed #9aa6bd;border-radius:12px;padding:40px 30px;text-align:center}
   #drop.over{border-color:var(--accent);background:#f2f6fc}
@@ -67,8 +83,11 @@
   table.res td.q{width:46%;border-right:1px solid var(--line)}
   table.res th.q{border-right:1px solid var(--line)}
   table.res td.q + td{padding-left:8px}
-  tr.wrong td{background:#fbefee}
-  tr.partial td{background:#fdf6e6}
+  tr.wrong td{background:#f6d6d3}
+  tr.partial td{background:#fbe6bf}
+  .was{text-decoration:line-through;text-decoration-color:var(--wrong);text-decoration-thickness:2px;color:#5e3330}
+  .arrow{color:var(--wrong);margin:0 .3em;font-weight:700;font-style:normal}
+  .fix{color:var(--right);font-weight:700;font-style:normal}
   tr.wrong .mark{color:var(--wrong)} tr.right .mark{color:var(--right)} tr.partial .mark{color:var(--partial)}
   .resp{font-weight:600}
   .resp.none{font-weight:400;font-style:italic;color:var(--muted)}
@@ -85,11 +104,11 @@
   @page{size:letter;margin:.5in}
   @media print{
     body{background:#fff}
-    #toolbar,#panels,#drop,.sheet .one{display:none !important}
+    #toolbar,#panels,#drop,.sheet .one,.sheet .pick{display:none !important}
     #sheets{padding:0}
-    .sheet{width:auto;min-height:0;margin:0;padding:0;box-shadow:none;break-after:page;page-break-after:always}
-    .sheet:last-child{break-after:auto;page-break-after:auto}
-    .sheet.skip{display:none}
+    .sheet{width:auto;min-height:0;margin:0;padding:0;box-shadow:none;break-after:page;page-break-after:always;opacity:1 !important}
+    .sheet.lastp{break-after:auto;page-break-after:auto}
+    .sheet.skip, #sheets.picking .sheet:not(.on){display:none}
     tr.wrong td,tr.partial td,.essay{-webkit-print-color-adjust:exact;print-color-adjust:exact}
   }
   @media screen and (max-width:900px){ .sheet{transform-origin:top left} }
@@ -105,7 +124,6 @@
   </div>
   <div class="tb-group"><label for="title">Title</label><input type="text" id="title" placeholder="Quiz title for the top of each page"></div>
   <div class="tb-group"><label for="secFilter">Class</label><select id="secFilter"></select></div>
-  <div class="tb-group"><label for="stuFilter">Student</label><select id="stuFilter"></select></div>
   <div class="tb-group"><label for="sortBy">Sort</label>
     <select id="sortBy">
       <option value="section">Class, then name</option>
@@ -135,6 +153,18 @@
 </div>
 
 <div id="panels" hidden>
+  <details class="panel" id="rosterPanel" open>
+    <summary>Students <span class="rcount" id="rosterCount"></span></summary>
+    <div class="inner">
+      <div class="rtools">
+        <button class="btn" id="selAll">Select all</button>
+        <button class="btn" id="selNone">Clear</button>
+        <span>Select everyone below <input type="number" id="belowPct" min="0" max="100" value="70">% <button class="btn" id="selBelow">Select</button></span>
+      </div>
+      <p class="hint" style="margin-top:0">Nothing checked = everyone prints. Check names here or on each page to print only those students.</p>
+      <div id="roster"></div>
+    </div>
+  </details>
   <details class="panel" id="keyPanel">
     <summary>Answer key and points</summary>
     <div class="inner">
@@ -171,6 +201,9 @@
   let map = {};            // long-format column roles
   let model = null;        // {questions, students}
   let overrides = {};      // per question key: {key, possible, essay}
+  const selected = new Set(); // checked student ids
+  let visible = [];           // students currently shown, in page order
+  let scores = new Map();     // student -> score()
 
   /* ---------------- settings ---------------- */
   const settingIds = ['title','sortBy','baseSize','optKey','optQ','optPts','optNotes','optFit'];
@@ -467,14 +500,48 @@
     secSel.innerHTML = `<option value="">All classes</option>` + secs.map(s => `<option>${esc(s)}</option>`).join('');
     if (secs.includes(prevSec)) secSel.value = prevSec;
     secSel.parentElement.style.display = secs.length > 1 ? '' : 'none';
-    fillStudentFilter();
   }
-  function fillStudentFilter(){
-    const sec = $('#secFilter').value;
-    const list = model.students.filter(s => !sec || s.section === sec).sort((a, b) => a.name.localeCompare(b.name));
-    const sel = $('#stuFilter'); const prev = sel.value;
-    sel.innerHTML = `<option value="">All (${list.length})</option>` + list.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
-    if (list.some(s => s.id === prev)) sel.value = prev;
+
+  /* ---------------- student selection ---------------- */
+  function renderRoster(){
+    const groups = new Map();
+    [...visible].sort((a, b) => a.name.localeCompare(b.name)).forEach(s => {
+      const g = s.section || 'Students';
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(s);
+    });
+    const multi = groups.size > 1;
+    $('#roster').innerHTML = [...groups.keys()].sort().map(g => `
+      <div class="rgroup">
+        ${multi ? `<h4><label><input type="checkbox" class="rsec" data-sec="${esc(g)}"> ${esc(g)}</label></h4>` : ''}
+        <div class="rlist">${groups.get(g).map(s => `<label data-id="${esc(s.id)}"><input type="checkbox" class="rstu" data-id="${esc(s.id)}"> ${esc(s.name)}<span class="rpct">${scores.get(s).pct}%</span></label>`).join('')}</div>
+      </div>`).join('');
+    $('#roster').querySelectorAll('.rstu').forEach(cb => cb.addEventListener('change', () => setPicked([cb.dataset.id], cb.checked)));
+    $('#roster').querySelectorAll('.rsec').forEach(cb => cb.addEventListener('change', () =>
+      setPicked(visible.filter(s => (s.section || 'Students') === cb.dataset.sec).map(s => s.id), cb.checked)));
+  }
+
+  function setPicked(ids, on){ ids.forEach(id => on ? selected.add(id) : selected.delete(id)); syncSelection(); }
+  const pickedVisible = () => visible.filter(s => selected.has(s.id));
+
+  function syncSelection(){
+    const picked = pickedVisible(); const n = picked.length;
+    $('#sheets').classList.toggle('picking', n > 0);
+    document.querySelectorAll('#sheets .sheet').forEach(sh => {
+      const on = selected.has(sh.dataset.id);
+      sh.classList.toggle('on', on);
+      sh.querySelector('.pick input').checked = on;
+    });
+    $('#roster').querySelectorAll('.rstu').forEach(cb => { cb.checked = selected.has(cb.dataset.id); cb.parentElement.classList.toggle('on', cb.checked); });
+    $('#roster').querySelectorAll('.rsec').forEach(cb => {
+      const ids = visible.filter(s => (s.section || 'Students') === cb.dataset.sec).map(s => s.id);
+      const k = ids.filter(id => selected.has(id)).length;
+      cb.checked = k > 0 && k === ids.length; cb.indeterminate = k > 0 && k < ids.length;
+    });
+    $('#rosterCount').textContent = n ? `(${n} of ${visible.length} selected)` : `(${visible.length})`;
+    $('#printBtn').textContent = n ? `Print ${n} selected` : 'Print all';
+    $('#pdfBtn').textContent = n ? `Save ${n} as PDF` : 'Save as PDF';
+    refreshPdfPlaceholder();
   }
 
   /* ---------------- scoring ---------------- */
@@ -493,10 +560,10 @@
   function render(){
     if (!model) return;
     saveSettings();
-    const sec = $('#secFilter').value, only = $('#stuFilter').value, sort = $('#sortBy').value;
+    const sec = $('#secFilter').value, sort = $('#sortBy').value;
     const showKey = $('#optKey').checked, showNotes = $('#optNotes').checked;
     const title = $('#title').value.trim();
-    let list = model.students.filter(s => (!sec || s.section === sec) && (!only || s.id === only));
+    let list = model.students.filter(s => !sec || s.section === sec);
     const sc = new Map(list.map(s => [s, score(s)]));
     const byName = (a, b) => a.name.localeCompare(b.name);
     list.sort({
@@ -518,17 +585,25 @@
         else if (poss && a.pts >= poss - 1e-9){ st = 'right'; mark = '✓'; }
         else if (a.pts > 0){ st = 'partial'; mark = '½'; }
         else { st = 'wrong'; mark = '✗'; }
+        const writes = essay || /essay|fill|blank|text|short/i.test(q.typeStr);
+        const isWrong = st === 'wrong' && !essay;
+        const keyDiff = key && key.trim().toLowerCase() !== a.resp.trim().toLowerCase();
+        const shown = isWrong ? `<span class="was">${esc(a.resp)}</span>` : esc(a.resp);
+        // short answers get "wrong → right" on one line; long or matching answers get a separate "Correct:" line
+        const inlineFix = isWrong && showKey && keyDiff && !/→/.test(a.resp + key) && key.length <= 40;
         let ans;
-        if (a.noresp) ans = `<div class="resp none">(no answer)</div>`;
-        else if (essay || /essay|fill|blank|text|short/i.test(q.typeStr)) ans = `<div class="resp${essay ? ' essay' : ''}">You wrote: "${esc(a.resp)}"</div>`;
-        else ans = `<div class="resp">${esc(a.resp)}</div>`;
+        if (a.noresp) ans = `<div class="resp none">(no answer)`;
+        else if (writes) ans = `<div class="resp${essay ? ' essay' : ''}">You wrote: "${shown}"`;
+        else ans = `<div class="resp">${shown}`;
+        if (inlineFix) ans += `<span class="arrow">→</span><span class="fix">${esc(key)}</span>`;
+        ans += `</div>`;
         if (st === 'ungraded') ans += `<div class="ungraded">not graded yet</div>`;
-        if (showKey && !essay && key && (st === 'wrong' || st === 'partial') && key.trim().toLowerCase() !== a.resp.trim().toLowerCase())
+        if (showKey && !essay && keyDiff && !inlineFix && (isWrong || st === 'partial'))
           ans += `<div class="key">Correct: <b>${esc(key)}</b></div>`;
         return `<tr class="${st}"><td class="n">${q.num}</td><td class="q">${esc(q.text)}</td><td>${ans}</td><td class="mark">${mark}</td><td class="pts">${poss ? (a.pts == null ? '' : fmt(a.pts)) + ' / ' + fmt(poss) : ''}</td></tr>`;
       }).join('');
       const notes = showNotes ? `<div class="notes"><div class="lbl">Notes</div><div class="ln"></div><div class="ln"></div><div class="ln"></div></div>` : '';
-      return `<div class="sheet" data-id="${esc(s.id)}"><button class="btn one" title="Print only this student">Print this one</button>
+      return `<div class="sheet" data-id="${esc(s.id)}"><label class="pick"><input type="checkbox"> Select</label><button class="btn one" title="Print only this student">Print this one</button>
         <div class="page">
           <div class="phead">
             <div>${title ? `<div class="quiz">${esc(title)}</div>` : ''}<div class="student">${esc(s.name)}</div>${s.section ? `<div class="section">${esc(s.section)}</div>` : ''}</div>
@@ -544,9 +619,12 @@
     sheets.classList.toggle('hidecol-q', !$('#optQ').checked);
     sheets.classList.toggle('hidecol-pts', !$('#optPts').checked);
     sheets.querySelectorAll('.sheet .one').forEach(b => b.addEventListener('click', () => printOnly(b.closest('.sheet'))));
+    sheets.querySelectorAll('.sheet .pick input').forEach(cb => cb.addEventListener('change', () => setPicked([cb.closest('.sheet').dataset.id], cb.checked)));
     $('#status').textContent = `${list.length} student${list.length === 1 ? '' : 's'} · ${model.questions.length} questions · ${raw.fileName}`;
+    visible = list; scores = sc;
     fitPages();
-    refreshPdfPlaceholder();
+    renderRoster();
+    syncSelection();
   }
 
   function fitPages(){
@@ -565,8 +643,8 @@
   const safe = s => s.replace(/[\\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 150);
   function autoPdfName(studentName){
     const title = $('#title').value.trim() || 'Quiz Results';
-    const sel = $('#stuFilter'); const sec = $('#secFilter').value;
-    const who = studentName || (sel.value ? sel.options[sel.selectedIndex].text : (sec || 'All students'));
+    const sec = $('#secFilter').value; const picked = pickedVisible();
+    const who = studentName || (picked.length === 1 ? picked[0].name : picked.length ? `${picked.length} students` : (sec || 'All students'));
     return safe(`${title} - ${who}`);
   }
   function refreshPdfPlaceholder(){ $('#pdfName').placeholder = autoPdfName(); }
@@ -574,12 +652,26 @@
     document.title = safe(name.replace(/\.pdf$/i, '')) || pageTitle;
     window.print();
   }
-  window.addEventListener('afterprint', () => { document.title = pageTitle; });
+
+  // Mark the last page that will actually print so it doesn't leave a blank page after it
+  function markLastPrinted(){
+    const picking = $('#sheets').classList.contains('picking');
+    const all = [...document.querySelectorAll('#sheets .sheet')];
+    all.forEach(s => s.classList.remove('lastp'));
+    const printed = all.filter(s => !s.classList.contains('skip') && (!picking || s.classList.contains('on')));
+    if (printed.length) printed[printed.length - 1].classList.add('lastp');
+  }
+  window.addEventListener('beforeprint', markLastPrinted);
+  window.addEventListener('afterprint', () => {
+    document.title = pageTitle;
+    document.querySelectorAll('#sheets .sheet.skip').forEach(s => s.classList.remove('skip'));
+    if (model) syncSelection();
+  });
 
   function printOnly(sheet){
+    $('#sheets').classList.remove('picking');
     document.querySelectorAll('#sheets .sheet').forEach(s => s.classList.toggle('skip', s !== sheet));
     printAs(autoPdfName(sheet.querySelector('.student').textContent));
-    setTimeout(() => document.querySelectorAll('#sheets .sheet').forEach(s => s.classList.remove('skip')), 500);
   }
 
   /* ---------------- loading ---------------- */
@@ -589,7 +681,7 @@
     const headers = rows[0].map(h => h.trim());
     const width = headers.length;
     raw = { headers, rows: rows.slice(1).map(r => { while (r.length < width) r.push(''); return r; }), fileName };
-    const d = detect(headers); format = d.format; map = d.map; overrides = {};
+    const d = detect(headers); format = d.format; map = d.map; overrides = {}; selected.clear();
     if (fileName !== 'sample-data.csv' && /^Sample - /.test($('#title').value)) $('#title').value = '';
     if (!$('#title').value.trim()) $('#title').value = fileName.replace(/\.csv$/i, '').replace(/[_-]+/g, ' ').replace(/student analysis report/i, '').trim();
     $('#drop').hidden = true; $('#panels').hidden = false;
@@ -604,9 +696,15 @@
   document.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
 
   settingIds.forEach(id => $('#' + id).addEventListener(id === 'title' ? 'input' : 'change', render));
-  $('#secFilter').addEventListener('change', () => { fillStudentFilter(); render(); });
-  $('#stuFilter').addEventListener('change', render);
+  $('#secFilter').addEventListener('change', render);
   $('#printBtn').addEventListener('click', () => { if (model) window.print(); });
+  $('#selAll').addEventListener('click', () => setPicked(visible.map(s => s.id), true));
+  $('#selNone').addEventListener('click', () => { selected.clear(); syncSelection(); });
+  $('#selBelow').addEventListener('click', () => {
+    const cut = num($('#belowPct').value); if (cut == null) return;
+    selected.clear();
+    setPicked(visible.filter(s => scores.get(s).pct < cut).map(s => s.id), true);
+  });
   $('#pdfBtn').addEventListener('click', () => { if (model) printAs($('#pdfName').value.trim() || autoPdfName()); });
 
   /* ---------------- sample data ---------------- */
