@@ -155,12 +155,37 @@
   .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
   .col-labels, .entry {
     display: grid;
-    grid-template-columns: 26px 44px 1fr 34px;
+    grid-template-columns: 18px 26px 44px 1fr 34px;
     gap: 10px;
     align-items: center;
   }
   .col-labels { color: var(--ink-soft); font-size: 0.85rem; padding: 0 2px; }
   .entries { display: flex; flex-direction: column; gap: 8px; }
+  /* Drag handles (choices and landing order) */
+  .grip {
+    width: 18px;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--ink-soft);
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    border-radius: 6px;
+  }
+  .grip:hover { color: var(--ink); background: rgba(0, 0, 0, 0.05); }
+  .grip svg { width: 10px; height: 16px; fill: currentColor; }
+  .dragging {
+    position: relative;
+    z-index: 5;
+    background: var(--card);
+    border-radius: 10px;
+    box-shadow: 0 8px 22px rgba(31, 35, 40, 0.18);
+    cursor: grabbing;
+  }
+  .dragging .grip { cursor: grabbing; }
+  body.sorting, body.sorting * { cursor: grabbing !important; user-select: none; }
   .entry .num { color: var(--ink-soft); font-weight: 800; text-align: right; }
   .entry input[type="text"] {
     font: inherit;
@@ -247,7 +272,7 @@
   .order-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
   .order-row {
     display: grid;
-    grid-template-columns: 26px 18px 1fr 34px 34px;
+    grid-template-columns: 18px 26px 18px 1fr 34px 34px;
     gap: 8px;
     align-items: center;
   }
@@ -357,7 +382,7 @@
       <select id="palette"></select>
       <div class="swatches" id="swatches" aria-hidden="true"></div>
     </div>
-    <div class="col-labels"><span>Key</span><span>Color</span><span>Name on wheel</span><span></span></div>
+    <div class="col-labels"><span></span><span>Key</span><span>Color</span><span>Name on wheel</span><span></span></div>
     <div class="entries" id="entries"></div>
     <div class="disappear-box">
       <label class="check"><input type="checkbox" id="disappear"> Disappear after selection</label>
@@ -365,7 +390,7 @@
       <div class="order-box" id="orderBox" hidden>
         <label class="check"><input type="checkbox" id="rigOrder"> Set the landing order</label>
         <ol class="order-list" id="orderList" hidden></ol>
-        <p class="note" id="orderNote" hidden>Each spin lands on the next choice in this list that's still on the wheel. Number keys still override.</p>
+        <p class="note" id="orderNote" hidden>Each spin lands on the next choice in this list that's still on the wheel. Drag the handles or use the arrows to reorder. Number keys still override.</p>
       </div>
     </div>
     <div class="disappear-box">
@@ -1571,7 +1596,7 @@ const LARSON=(()=>{
       const up = moveButton('▲', 'Move ' + (e.name.trim() || 'choice') + ' earlier', pos === 0, () => moveOrder(pos, -1));
       const down = moveButton('▼', 'Move ' + (e.name.trim() || 'choice') + ' later', pos === last, () => moveOrder(pos, 1));
 
-      li.append(num, chip, label, up, down);
+      li.append(grip('Drag to change when ' + (e.name.trim() || 'this choice') + ' lands'), num, chip, label, up, down);
       orderList.appendChild(li);
     });
   }
@@ -1611,6 +1636,8 @@ const LARSON=(()=>{
   });
 
   document.getElementById('refill').addEventListener('click', () => { if (!larsonBusy()) refill(); });
+  makeSortable(entriesEl, moveEntry);
+  makeSortable(orderList, moveOrderTo);
 
   const larsonOnEl = document.getElementById('larsonOn');
   larsonOnEl.addEventListener('change', () => {
@@ -1620,6 +1647,83 @@ const LARSON=(()=>{
   });
 
   function keyLabel(i) { return i < 9 ? String(i + 1) : i === 9 ? '0' : ''; }
+
+  // ---------- Drag to reorder (choices list and landing order) ----------
+  // A grip on each row. Dragging moves the row live; dropping calls onDrop(from, to).
+  function grip(title) {
+    const g = document.createElement('span');
+    g.className = 'grip';
+    g.title = title;
+    g.setAttribute('aria-hidden', 'true');   // keyboard users have the arrows / Tab; this is pointer only
+    g.innerHTML = '<svg viewBox="0 0 10 16"><circle cx="2.5" cy="3" r="1.5"/><circle cx="7.5" cy="3" r="1.5"/>'
+      + '<circle cx="2.5" cy="8" r="1.5"/><circle cx="7.5" cy="8" r="1.5"/><circle cx="2.5" cy="13" r="1.5"/><circle cx="7.5" cy="13" r="1.5"/></svg>';
+    return g;
+  }
+  function makeSortable(list, onDrop) {
+    list.addEventListener('pointerdown', ev => {
+      const g = ev.target.closest('.grip');
+      if (!g || !list.contains(g) || ev.button > 0) return;
+      ev.preventDefault();
+      const row = g.parentElement;
+      const rows = () => Array.from(list.children);
+      const from = rows().indexOf(row);
+      let lastY = ev.clientY, offset = 0;
+      row.classList.add('dragging');
+      document.body.classList.add('sorting');
+      g.setPointerCapture(ev.pointerId);
+      const move = e => {
+        offset += e.clientY - lastY;
+        lastY = e.clientY;
+        // Swap past a neighbor once the row's middle crosses the neighbor's middle
+        for (;;) {
+          const r = row.getBoundingClientRect(), mid = r.top + r.height / 2 + offset;
+          const prev = row.previousElementSibling, next = row.nextElementSibling;
+          if (prev && mid < prev.getBoundingClientRect().top + prev.getBoundingClientRect().height / 2) {
+            const before = row.getBoundingClientRect().top;
+            list.insertBefore(row, prev);
+            offset -= row.getBoundingClientRect().top - before;
+          } else if (next && mid > next.getBoundingClientRect().top + next.getBoundingClientRect().height / 2) {
+            const before = row.getBoundingClientRect().top;
+            list.insertBefore(next, row);
+            offset -= row.getBoundingClientRect().top - before;
+          } else break;
+        }
+        row.style.transform = `translateY(${offset}px)`;
+      };
+      const end = () => {
+        g.removeEventListener('pointermove', move);
+        g.removeEventListener('pointerup', end);
+        g.removeEventListener('pointercancel', end);
+        row.classList.remove('dragging');
+        row.style.transform = '';
+        document.body.classList.remove('sorting');
+        const to = rows().indexOf(row);
+        if (to !== from) onDrop(from, to);
+      };
+      g.addEventListener('pointermove', move);
+      g.addEventListener('pointerup', end);
+      g.addEventListener('pointercancel', end);
+    });
+  }
+
+  // Moving a choice changes its number key and position; the fixed choice and the landing order
+  // hold positions, so they're remapped to follow the same choices.
+  function moveEntry(from, to) {
+    const ids = state.entries.map((_, i) => i);
+    const [e] = state.entries.splice(from, 1);
+    state.entries.splice(to, 0, e);
+    const [id] = ids.splice(from, 1);
+    ids.splice(to, 0, id);
+    const newIndex = old => ids.indexOf(old);
+    if (state.fixed !== null && state.fixed !== undefined) state.fixed = newIndex(state.fixed);
+    state.order = state.order.map(newIndex);
+    renderEntries(); drawWheel(); persist();
+  }
+  function moveOrderTo(from, to) {
+    const [x] = state.order.splice(from, 1);
+    state.order.splice(to, 0, x);
+    renderOrder(); persist();
+  }
 
   function renderEntries() {
     renderPalette();
@@ -1663,7 +1767,7 @@ const LARSON=(()=>{
         renderEntries(); drawWheel(); persist();
       });
 
-      row.append(num, color, name, del);
+      row.append(grip('Drag to move ' + (e.name.trim() || 'this choice')), num, color, name, del);
       entriesEl.appendChild(row);
     });
     renderFixed();
