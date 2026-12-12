@@ -4230,8 +4230,7 @@ function drawFCStrip(c,vt,still){
   if(L&&L.sec.text){const a=Math.min(1,(t-L.t0)/0.3,(L.t1-t)/0.3);drawName(c,L.sec.text,a,Math.max(24,Math.round(64*P.s)));}
   // count-in words
   for(const e of TL.count){
-    if(t<e.t||t>=e.end)continue;const img=IMG['c_'+e.w];if(!img)continue;
-    const k=Math.min(1,h*0.8/img.height),w=img.width*k,ih=img.height*k;c.drawImage(img,(W-w)/2,(h-ih)/2,w,ih);
+    if(t<e.t||t>=e.end)continue;countWord(c,e.w,W/2,h/2,h*0.8);
   }
   if(!still){const f=fadeLevel(vt);if(f>0){c.fillStyle=`rgba(0,0,0,${f})`;c.fillRect(0,0,W,h);}}
   c.restore();
@@ -4343,12 +4342,20 @@ function drawActive(c,t,k,pre){
   }
 }
 /* ---- count-in ---- */
+/* one count-in word, centered at x, y and at most maxH tall: the Medrano pictures, or the chosen font */
+function countWord(c,w,x,y,maxH){
+  const img=S.font&&S.font!=='medrano'?null:IMG['c_'+w];
+  if(img){const k=Math.min(1,maxH/img.height),iw=img.width*k,ih=img.height*k;c.drawImage(img,Math.round(x-iw/2),Math.round(y-ih/2),iw,ih);return;}
+  const size=Math.round(Math.min(230,maxH*.82));
+  c.save();c.font=`bold ${size}px "MusicPlayFont", sans-serif`;c.textAlign='center';c.textBaseline='middle';
+  c.shadowColor='rgba(0,0,0,0.6)';c.shadowBlur=14*size/230;c.shadowOffsetY=5*size/230;c.fillStyle='#fff';c.fillText(w==='go'?'go!':w,x,y);c.restore();
+}
 function drawCount(c,t){
   for(const e of TL.count){
     if(t<e.t||t>=e.end)continue;
-    const img=IMG['c_'+e.w];
+    const img=S.font&&S.font!=='medrano'?null:IMG['c_'+e.w];
     if(img){const p=COUNT_POS[e.w];c.drawImage(img,p[0],p[1]);}
-    else{c.save();c.font='bold 230px "MusicPlayFont", sans-serif';c.textAlign='center';c.textBaseline='middle';c.shadowColor='rgba(0,0,0,0.6)';c.shadowBlur=10;c.shadowOffsetY=4;c.fillStyle='#fff';c.fillText(e.w,W/2,H/2+140);c.restore();}
+    else{c.save();c.font='bold 230px "MusicPlayFont", sans-serif';c.textAlign='center';c.textBaseline='middle';c.shadowColor='rgba(0,0,0,0.6)';c.shadowBlur=14;c.shadowOffsetY=5;c.fillStyle='#fff';c.fillText(e.w==='go'?'go!':e.w,W/2,H/2+125);c.restore();}
   }
 }
 
@@ -4901,8 +4908,7 @@ function drawSolo(c,r,t,L,bg=VID_BG){
   if(rigOn()){const f=rigFigure(r,t,ay);if(f)drawRigFig(c,f);}
   else if(!sst&&arc)drawConductor(c,arc.x,condY(r,ay,arc),pickFrame(arc,false));
   for(const e of L.cnt){
-    if(t<e.t||t>=e.end)continue;const img=IMG['c_'+e.w];if(!img)continue;
-    const k=Math.min(1,L.countH/img.height),w=img.width*k,h=img.height*k;c.drawImage(img,Math.round((W-w)/2),Math.round(L.countY-h/2),w,h);
+    if(t<e.t||t>=e.end)continue;countWord(c,e.w,W/2,L.countY,L.countH);
   }
 }
 async function mixSolo(rate,ch,L,dur){
@@ -5697,7 +5703,7 @@ async function fontApply(key){
   key=VFONTS[key]?key:'medrano';if(key===FONT_KEY&&FONT_LIVE)return;
   try{
     let f=FONT_FACE[key];
-    if(!f){f=new FontFace('MusicPlayFont',`url(${VFONTS[key].src||A.font})`,{weight:'100 900'});await f.load();FONT_FACE[key]=f;}
+    if(!f){f=new FontFace('MusicPlayFont',`url(${VFONTS[key].src||A.font})`,{weight:'100 900',featureSettings:'"lnum" 1'});await f.load();FONT_FACE[key]=f;}
     if(FONT_LIVE&&FONT_LIVE!==f)document.fonts.delete(FONT_LIVE);
     if(!document.fonts.has(f))document.fonts.add(f);FONT_LIVE=f;FONT_KEY=key;
   }catch(e){}
