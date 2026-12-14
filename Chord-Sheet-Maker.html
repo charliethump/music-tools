@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chord Sheet Maker</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23c00000'/%3E%3Cpath d='M26 14 L48 9 V40' fill='none' stroke='%23fff' stroke-width='5' stroke-linejoin='round'/%3E%3Cpath d='M26 14 V46' stroke='%23fff' stroke-width='5'/%3E%3Cellipse cx='20' cy='47' rx='8' ry='6' transform='rotate(-20 20 47)' fill='%23fff'/%3E%3Cellipse cx='42' cy='41' rx='8' ry='6' transform='rotate(-20 42 41)' fill='%23fff'/%3E%3C/svg%3E">
+<style>
+  :root { --fs: 14px; --chord: #c00000; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #e6e6e6; font-family: Arial, Helvetica, sans-serif; color: #111; }
+
+  /* Toolbar (screen only) */
+  .bar { position: sticky; top: 0; z-index: 10; background: #222; color: #fff; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; padding: 10px 16px; font-size: 13px; }
+  .bar button { font: inherit; padding: 6px 12px; border: 0; border-radius: 4px; background: #444; color: #fff; cursor: pointer; }
+  .bar button:hover { background: #555; }
+  .bar button.primary { background: #c00000; }
+  .bar label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .bar input[type=range] { width: 110px; }
+  .status { margin-left: auto; padding: 4px 10px; border-radius: 4px; font-weight: bold; }
+  .status.ok { background: #1f6b2f; }
+  .status.bad { background: #c00000; }
+  .hint { color: #bbb; }
+
+  /* Page */
+  .page { width: 8.5in; min-height: 11in; margin: 20px auto; padding: 0.5in; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.25); position: relative; }
+  .page::after { content: ""; position: absolute; left: 0; right: 0; top: 10.5in; border-top: 2px dashed #e0a0a0; pointer-events: none; }
+  .sheet { font-size: var(--fs); column-count: 2; column-gap: 0.4in; column-rule: 1px solid #ddd; column-fill: balance; }
+  .song { margin-bottom: 0.9em; }
+  .title { font-family: Arial, Helvetica, sans-serif; font-size: 1.35em; font-weight: bold; margin: 0 0 0.25em; break-after: avoid; }
+  .stanza { break-inside: avoid; margin-bottom: 0.55em; }
+  .line { display: flex; flex-wrap: wrap; align-items: flex-end; column-gap: 0.3em; line-height: 1.15; }
+  .w { display: inline-flex; flex-direction: column; cursor: pointer; }
+  .c { height: 1.2em; line-height: 1.2em; font-size: 0.85em; font-weight: bold; color: var(--chord); white-space: nowrap; }
+  .t { white-space: nowrap; border-radius: 2px; }
+  .w:hover .t { background: #ffe3e3; }
+  .w:hover .c:empty::before { content: "+"; color: #e0a0a0; }
+  .w.active .t { background: #ffc9c9; }
+  body.nochords .c { display: none; }
+
+  /* Chord popover */
+  .pop { position: absolute; z-index: 20; display: none; background: #fff; border: 1px solid #999; border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.25); padding: 8px; width: 230px; font-size: 13px; }
+  .pop input { width: 100%; font: bold 16px Arial, sans-serif; color: var(--chord); padding: 4px 6px; border: 1px solid #bbb; border-radius: 4px; }
+  .pal { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+  .pal button, .pop .row button { font: bold 12px Arial, sans-serif; padding: 3px 7px; border: 1px solid #ccc; background: #f6f6f6; border-radius: 3px; cursor: pointer; }
+  .pal button { color: var(--chord); }
+  .pop .row { display: flex; justify-content: space-between; align-items: center; color: #777; font-size: 11px; }
+
+  /* Text editor */
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; z-index: 30; align-items: center; justify-content: center; }
+  .modal.open { display: flex; }
+  .box { background: #fff; width: min(720px, 94vw); max-height: 90vh; display: flex; flex-direction: column; border-radius: 8px; padding: 16px; gap: 10px; font-size: 13px; }
+  .box textarea { flex: 1; min-height: 60vh; font: 13px/1.4 Consolas, Menlo, monospace; padding: 8px; }
+  .box .btns { display: flex; justify-content: flex-end; gap: 8px; }
+  .box button { font: inherit; padding: 6px 14px; cursor: pointer; }
+
+  @page { size: letter; margin: 0.5in; }
+  @media print {
+    body { background: #fff; }
+    .bar, .pop, .modal { display: none !important; }
+    .page { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; }
+    .page::after { display: none; }
+    .w:hover .t { background: none; }
+    .w:hover .c:empty::before { content: none; }
+    .c, .t { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button class="primary" id="printBtn">Print</button>
+  <label><input type="checkbox" id="showChords" checked> Show chords</label>
+  <label><input type="checkbox" id="autoFit" checked> Auto-fit</label>
+  <label>Size <input type="range" id="size" min="8" max="18" step="0.25" value="14"></label>
+  <button id="editBtn">Edit text</button>
+  <button id="resetBtn">New sheet</button>
+  <span class="hint">Click a word to add a chord. Tab = next word.</span>
+  <span class="status" id="status"></span>
+</div>
+
+<div class="page"><div class="sheet" id="sheet"></div></div>
+
+<div class="pop" id="pop">
+  <input id="chordIn" autocomplete="off" spellcheck="false" placeholder="Chord (blank = remove)">
+  <div class="pal" id="pal"></div>
+  <div class="row"><span>Enter save · Esc cancel</span><button id="removeBtn">Remove</button></div>
+</div>
+
+<div class="modal" id="modal">
+  <div class="box">
+    <div><b>Edit text.</b> "## Title | Key" starts a song. Blank line = new stanza. Put a chord in brackets before a word: [Bb]sleigh</div>
+    <textarea id="src" spellcheck="false"></textarea>
+    <div class="btns">
+      <button id="importBtn">Import file</button>
+      <button id="exportBtn">Export file</button>
+      <button id="copyBtn">Copy text</button>
+      <span style="flex:1"></span>
+      <button id="cancelEdit">Cancel</button><button id="saveEdit">Save</button>
+    </div>
+    <input type="file" id="importFile" accept=".txt,.md,text/plain" hidden>
+  </div>
+</div>
+
+<script>
+const DEFAULT = `## Twinkle, Twinkle, Little Star | C
+[C]Twinkle, twinkle, [F]little [C]star
+[F]How I wonder [C]what you [G7]are
+[C]Up above the [F]world so [G7]high
+[C]Like a diamond [F]in the [G7]sky
+[C]Twinkle, twinkle, [F]little [C]star
+[F]How I wonder [C]what you [G7]are`;
+
+const PALETTES = {
+  'C':  ['C','F','G','G7','Am','Dm','Em','E7','D7'],
+  'G':  ['G','C','D','D7','Em','Am','Bm','B7','A7'],
+  'D':  ['D','G','A','A7','Bm','Em','F#m','F#7','E7'],
+  'Eb': ['Eb','Ab','Bb','Bb7','Cm','Fm','Gm','G7','F7'],
+  'F':  ['F','Bb','C','C7','Dm','Gm','G7','A7','D7'],
+  'Bb': ['Bb','Eb','F','F7','Gm','Cm','Bb7','C7','Dm','D7'],
+};
+const STORE = 'chordSheetMaker.v1';
+const OLD_STORE = 'holidayChordSheet.v1';
+const PAGE_H = 10 * 96; // 10in printable height
+
+const sheet = document.getElementById('sheet');
+const pop = document.getElementById('pop');
+const chordIn = document.getElementById('chordIn');
+const pal = document.getElementById('pal');
+const sizeIn = document.getElementById('size');
+const autoFit = document.getElementById('autoFit');
+const statusEl = document.getElementById('status');
+
+let songs = [];
+let current = null; // {s,t,l,w}
+
+function parse(text) {
+  const out = []; let song = null, stanza = null;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith('##')) {
+      const [t, k] = line.replace(/^##\s*/, '').split('|');
+      song = { title: t.trim(), key: (k || '').trim(), stanzas: [] };
+      out.push(song); stanza = null; continue;
+    }
+    if (!line) { stanza = null; continue; }
+    if (!song) { song = { title: '', key: '', stanzas: [] }; out.push(song); }
+    if (!stanza) { stanza = []; song.stanzas.push(stanza); }
+    stanza.push(line.split(/\s+/).map(tok => {
+      let chord = '';
+      const word = tok.replace(/\[([^\]]*)\]/g, (m, c) => { if (!chord) chord = c.trim(); return ''; });
+      return { chord, word };
+    }));
+  }
+  return out;
+}
+
+function serialize() {
+  return songs.map(s => {
+    let out = '## ' + s.title + (s.key ? ' | ' + s.key : '');
+    s.stanzas.forEach(st => {
+      out += '\n\n' + st.map(l => l.map(w => (w.chord ? '[' + w.chord + ']' : '') + w.word).join(' ')).join('\n');
+    });
+    return out;
+  }).join('\n\n');
+}
+
+function fmt(c) { return c.replace(/([A-G])b/g, '$1\u266D').replace(/#/g, '\u266F'); }
+
+function save() { try { localStorage.setItem(STORE, serialize()); } catch (e) {} }
+function load() {
+  let t = null;
+  try { t = localStorage.getItem(STORE) || localStorage.getItem(OLD_STORE); } catch (e) {}
+  songs = parse(t || DEFAULT);
+}
+
+function render() {
+  sheet.innerHTML = '';
+  songs.forEach((s, si) => {
+    const sec = document.createElement('section'); sec.className = 'song';
+    s.stanzas.forEach((st, ti) => {
+      const sd = document.createElement('div'); sd.className = 'stanza';
+      if (ti === 0 && s.title) {
+        const h = document.createElement('h2'); h.className = 'title'; h.textContent = s.title; sd.append(h);
+      }
+      st.forEach((ln, li) => {
+        const ld = document.createElement('div'); ld.className = 'line';
+        ln.forEach((w, wi) => {
+          const span = document.createElement('span'); span.className = 'w';
+          Object.assign(span.dataset, { s: si, t: ti, l: li, w: wi });
+          const c = document.createElement('span'); c.className = 'c'; c.textContent = w.chord ? fmt(w.chord) : '';
+          const tx = document.createElement('span'); tx.className = 't'; tx.textContent = w.word;
+          span.append(c, tx); ld.append(span);
+        });
+        sd.append(ld);
+      });
+      sec.append(sd);
+    });
+    sheet.append(sec);
+  });
+  fit();
+}
+
+function setSize(px) { document.documentElement.style.setProperty('--fs', px + 'px'); sizeIn.value = px; }
+
+function fit() {
+  if (autoFit.checked) {
+    let size = 18; setSize(size);
+    while (sheet.offsetHeight > PAGE_H && size > 8) { size -= 0.25; setSize(size); }
+  }
+  const ok = sheet.offsetHeight <= PAGE_H;
+  statusEl.textContent = ok ? 'Fits on one page' : 'Too long for one page';
+  statusEl.className = 'status ' + (ok ? 'ok' : 'bad');
+}
+
+/* Chord popover */
+function wordAt(p) { return songs[p.s].stanzas[p.t][p.l][p.w]; }
+function spanFor(p) { return sheet.querySelector(`.w[data-s="${p.s}"][data-t="${p.t}"][data-l="${p.l}"][data-w="${p.w}"]`); }
+function allPositions() {
+  const list = [];
+  songs.forEach((s, si) => s.stanzas.forEach((st, ti) => st.forEach((ln, li) => ln.forEach((w, wi) => list.push({ s: si, t: ti, l: li, w: wi })))));
+  return list;
+}
+
+function openPop(p) {
+  current = p;
+  document.querySelectorAll('.w.active').forEach(e => e.classList.remove('active'));
+  const span = spanFor(p); if (!span) return;
+  span.classList.add('active');
+  chordIn.value = wordAt(p).chord;
+  const key = songs[p.s].key;
+  pal.innerHTML = '';
+  (PALETTES[key] || ['C','F','G','G7','Am','Dm','Em']).forEach(c => {
+    const b = document.createElement('button'); b.textContent = fmt(c);
+    b.onclick = () => { chordIn.value = c; commit(); closePop(); };
+    pal.append(b);
+  });
+  const r = span.getBoundingClientRect();
+  pop.style.display = 'block';
+  let left = r.left + window.scrollX;
+  left = Math.min(left, window.scrollX + document.documentElement.clientWidth - pop.offsetWidth - 8);
+  pop.style.left = left + 'px';
+  pop.style.top = (r.bottom + window.scrollY + 6) + 'px';
+  chordIn.focus(); chordIn.select();
+}
+
+function closePop() {
+  pop.style.display = 'none'; current = null;
+  document.querySelectorAll('.w.active').forEach(e => e.classList.remove('active'));
+}
+
+function commit() {
+  if (!current) return;
+  wordAt(current).chord = chordIn.value.trim().replace(/[\[\]\s]/g, '');
+  const p = current; save(); render(); current = p;
+}
+
+function step(dir) {
+  const list = allPositions();
+  const i = list.findIndex(q => q.s === current.s && q.t === current.t && q.l === current.l && q.w === current.w);
+  const next = list[i + dir];
+  if (next) openPop(next); else closePop();
+}
+
+sheet.addEventListener('click', e => {
+  const w = e.target.closest('.w'); if (!w) return;
+  e.stopPropagation();
+  openPop({ s: +w.dataset.s, t: +w.dataset.t, l: +w.dataset.l, w: +w.dataset.w });
+});
+chordIn.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); commit(); closePop(); }
+  else if (e.key === 'Escape') { closePop(); }
+  else if (e.key === 'Tab') { e.preventDefault(); commit(); step(e.shiftKey ? -1 : 1); }
+});
+document.getElementById('removeBtn').onclick = () => { chordIn.value = ''; commit(); closePop(); };
+document.addEventListener('click', e => { if (current && !pop.contains(e.target)) closePop(); });
+
+/* Toolbar */
+document.getElementById('printBtn').onclick = () => { closePop(); window.print(); };
+document.getElementById('showChords').onchange = e => { document.body.classList.toggle('nochords', !e.target.checked); fit(); };
+autoFit.onchange = fit;
+sizeIn.oninput = () => { autoFit.checked = false; setSize(+sizeIn.value); fit(); };
+document.getElementById('resetBtn').onclick = () => {
+  if (!confirm('Clear the sheet and start over with the sample song? Export first if you want to keep this one.')) return;
+  try { localStorage.removeItem(STORE); localStorage.removeItem(OLD_STORE); } catch (e) {}
+  songs = parse(DEFAULT); render();
+};
+
+const modal = document.getElementById('modal');
+const src = document.getElementById('src');
+document.getElementById('editBtn').onclick = () => { closePop(); src.value = serialize(); modal.classList.add('open'); src.focus(); };
+document.getElementById('cancelEdit').onclick = () => modal.classList.remove('open');
+document.getElementById('saveEdit').onclick = () => { songs = parse(src.value); save(); render(); modal.classList.remove('open'); };
+
+/* Import / export */
+const importFile = document.getElementById('importFile');
+document.getElementById('importBtn').onclick = () => { importFile.value = ''; importFile.click(); };
+importFile.onchange = () => {
+  const f = importFile.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = () => { src.value = r.result; src.focus(); };
+  r.readAsText(f);
+};
+document.getElementById('exportBtn').onclick = () => {
+  const t = (src.value.match(/^##\s*([^|\n]+)/m) || [, 'Chord Sheet'])[1].trim();
+  const name = (t + ' ' + new Date().toISOString().slice(0, 10)).replace(/[^\w .-]/g, '').trim() + '.txt';
+  const blob = new Blob([src.value], { type: 'text/plain' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+document.getElementById('copyBtn').onclick = async e => {
+  const btn = e.target;
+  try { await navigator.clipboard.writeText(src.value); }
+  catch (err) { src.select(); document.execCommand('copy'); }
+  btn.textContent = 'Copied'; setTimeout(() => btn.textContent = 'Copy text', 1200);
+};
+
+load(); render();
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+window.addEventListener('beforeprint', fit);
+</script>
+</body>
+</html>

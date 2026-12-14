@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IEP Scrubber</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='12' fill='%232f5d8a'/%3E%3Cpath d='M20 14h18l8 8v28a2 2 0 0 1-2 2H20a2 2 0 0 1-2-2V16a2 2 0 0 1 2-2z' fill='%23fff'/%3E%3Cpath d='M38 14v8h8' fill='%23d8e3ee'/%3E%3Crect x='23' y='28' width='18' height='4' rx='2' fill='%232f5d8a'/%3E%3Crect x='23' y='36' width='8' height='4' rx='2' fill='%232f5d8a'/%3E%3Crect x='33' y='36' width='8' height='4' rx='2' fill='%23f2c94c'/%3E%3Crect x='23' y='44' width='14' height='4' rx='2' fill='%232f5d8a'/%3E%3C/svg%3E">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+  :root {
+    --bg: #f5f5f2; --card: #ffffff; --ink: #1f2328; --muted: #6a6f76;
+    --line: #dcdcd6; --accent: #2f5d8a; --ok: #d8ecd9; --warn: #fff1b8; --bad: #f8d7d4;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 Arial, Helvetica, sans-serif; }
+  header { padding: 20px 24px 8px; }
+  h1 { margin: 0; font-size: 22px; }
+  .sub { color: var(--muted); margin: 4px 0 0; }
+  main { padding: 8px 24px 120px; max-width: 1100px; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 12px 0; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+  label { display: block; font-size: 12px; font-weight: bold; color: var(--muted); margin-bottom: 4px; text-transform: uppercase; letter-spacing: .03em; }
+  input[type=text], textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: #fff; }
+  textarea { min-height: 56px; resize: vertical; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 3px; }
+  #drop { border: 2px dashed var(--line); border-radius: 8px; padding: 28px; text-align: center; color: var(--muted); background: var(--card); }
+  #drop.over { border-color: var(--accent); color: var(--accent); }
+  button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+  button.ghost { background: #fff; color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; margin: 12px 0; }
+  .card-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .card-head .tag { font-weight: bold; font-size: 15px; min-width: 90px; align-self: center; }
+  .card-head .f { flex: 1 1 140px; }
+  .card-head .f.wide { flex: 2 1 220px; }
+  .status { font-size: 12px; padding: 2px 8px; border-radius: 10px; align-self: center; }
+  .status.ok { background: var(--ok); } .status.warn { background: var(--warn); } .status.bad { background: var(--bad); }
+  .preview { padding: 12px 14px; white-space: pre-wrap; font-size: 13px; max-height: 320px; overflow: auto; }
+  mark.ok { background: var(--ok); padding: 0 2px; border-radius: 3px; }
+  mark.check { background: var(--warn); padding: 0 2px; border-radius: 3px; }
+  .exclude { font-size: 12px; color: var(--muted); align-self: center; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); border-top: 1px solid var(--line); padding: 12px 24px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .bar .note { color: var(--muted); font-size: 12px; margin-left: auto; }
+  .legend mark { margin-right: 6px; }
+  @media (max-width: 700px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>IEP Scrubber</h1>
+  <p class="sub">Pulls the accommodations section from IEP and 504 PDFs and removes identifying details. Everything happens in this browser window; no files are uploaded anywhere.</p>
+</header>
+
+<main>
+  <div class="panel grid">
+    <div>
+      <label for="startH">Section start heading</label>
+      <input type="text" id="startH" value="ACCOMMODATIONS AND MODIFICATIONS">
+      <div class="hint">Text is kept from just after this heading.</div>
+    </div>
+    <div>
+      <label for="endH">Section end heading (optional)</label>
+      <input type="text" id="endH" value="">
+      <div class="hint">Stops here. If blank, stops at the next ALL-CAPS heading.</div>
+    </div>
+    <div>
+      <label for="classLabel">Class label</label>
+      <input type="text" id="classLabel" placeholder="e.g. Grade 3 Room 12">
+      <div class="hint">Used in the exported file names. Don't use a teacher's name.</div>
+    </div>
+    <div>
+      <label for="extraNames">Also remove these names (all students)</label>
+      <textarea id="extraNames" placeholder="Staff, parents, siblings, comma separated"></textarea>
+    </div>
+    <div>
+      <label for="labelMode">Replace student names with</label>
+      <select id="labelMode" style="width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff">
+        <option value="initials" selected>Initials (J.M.)</option>
+        <option value="number">Numbers (Student 1)</option>
+      </select>
+      <div class="hint">Matching initials in one batch get a number added (J.M.2).</div>
+    </div>
+  </div>
+
+  <div id="drop">
+    Drop IEP or 504 PDFs here, or
+    <button class="ghost" id="pick">choose files</button>
+    <input type="file" id="files" accept="application/pdf" multiple hidden>
+  </div>
+
+  <p class="legend hint" style="margin-top:10px">
+    <mark class="ok">Student 1</mark> removed and replaced
+    <mark class="check">Capitalized</mark> worth a look: could be a name the tool missed
+  </p>
+
+  <div id="list"></div>
+</main>
+
+<div class="bar">
+  <button id="dlText" disabled>Download scrubbed text</button>
+  <button id="dlKey" class="ghost" disabled>Download key (keep private)</button>
+  <button id="clear" class="ghost">Clear all</button>
+  <span class="note" id="summary">No files loaded.</span>
+</div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+const students = []; // { file, lines, first, last, nick, extra, section, warn, exclude }
+const $ = id => document.getElementById(id);
+
+// ---------- PDF reading ----------
+async function readPdf(file) {
+  const data = new Uint8Array(await file.arrayBuffer());
+  const pdf = await pdfjsLib.getDocument({ data }).promise;
+  const pages = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const tc = await page.getTextContent();
+    pages.push(toLines(tc.items));
+  }
+  return pages;
+}
+
+// Group text pieces into visual lines; wide gaps become " | " (table cells)
+function toLines(items) {
+  const rows = [];
+  for (const it of items) {
+    if (!it.str || !it.str.trim()) continue;
+    const x = it.transform[4], y = it.transform[5];
+    let row = rows.find(r => Math.abs(r.y - y) < 3);
+    if (!row) { row = { y, parts: [] }; rows.push(row); }
+    row.parts.push({ x, w: it.width, s: it.str });
+  }
+  rows.sort((a, b) => b.y - a.y);
+  return rows.map(r => {
+    r.parts.sort((a, b) => a.x - b.x);
+    let out = '', end = null;
+    for (const p of r.parts) {
+      if (end !== null) {
+        const gap = p.x - end;
+        out += gap > 25 ? ' | ' : gap > 1 ? ' ' : '';
+      }
+      out += p.s;
+      end = p.x + p.w;
+    }
+    return out.replace(/\s+/g, ' ').trim();
+  }).filter(Boolean);
+}
+
+// Remove lines repeated on most pages (headers/footers, which carry the name)
+function dropRepeated(pages) {
+  const n = pages.length;
+  if (n < 2) return pages.flat();
+  const key = s => s.replace(/\d+/g, '#').toLowerCase();
+  const counts = {};
+  pages.forEach(pg => new Set(pg.map(key)).forEach(k => counts[k] = (counts[k] || 0) + 1));
+  const limit = n === 2 ? 2 : Math.ceil(n * 0.6);
+  return pages.flatMap(pg => pg.filter(l => counts[key(l)] < limit));
+}
+
+// ---------- Name detection ----------
+const STOP = /^(DOB|D\.O\.B\.?|Grade|ID|SASID|Age|School|Date|Birth|Sex|Gender|Student|Number|IEP|Plan|Team|Program|Period|Disability)$/i;
+
+function detectName(allLines) {
+  const pats = [
+    /Student(?:'s)?\s*Name\s*[:\-]?\s*([A-Z][A-Za-z'\-]+(?:,?\s+[A-Z][A-Za-z'\-\.]+){0,3})/,
+    /Student\s*[:\-]\s*([A-Z][A-Za-z'\-]+(?:,?\s+[A-Z][A-Za-z'\-\.]+){1,3})/,
+    /\bName\s*[:\-]\s*([A-Z][A-Za-z'\-]+,\s*[A-Z][A-Za-z'\-]+)/,
+  ];
+  for (const l of allLines) {
+    for (const re of pats) {
+      const m = l.match(re);
+      if (m) {
+        const name = splitName(m[1]);
+        if (name.first || name.last) return name;
+      }
+    }
+  }
+  return { first: '', last: '' };
+}
+
+function splitName(s) {
+  let toks = s.replace(/,/g, ' , ').split(/\s+/).filter(Boolean);
+  const cut = toks.findIndex(t => STOP.test(t));
+  if (cut >= 0) toks = toks.slice(0, cut);
+  const str = toks.join(' ').replace(/\s+,\s+/g, ', ').trim();
+  if (str.includes(',')) {
+    const [last, rest] = str.split(',').map(t => t.trim());
+    return { first: (rest || '').split(/\s+/)[0] || '', last: last || '' };
+  }
+  const parts = str.split(/\s+/).filter(Boolean);
+  if (parts.length < 2) return { first: parts[0] || '', last: '' };
+  return { first: parts[0], last: parts[parts.length - 1] };
+}
+
+// ---------- Section extraction ----------
+const norm = s => s.replace(/\s+/g, ' ').trim().toUpperCase();
+
+function isHeading(t) {
+  return t.length >= 10 && !/[a-z]/.test(t) && /[A-Z]{4,}/.test(t) && !t.includes('|');
+}
+
+function extractSection(lines, start, end) {
+  const S = norm(start), E = norm(end || '');
+  const blocks = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!norm(lines[i]).includes(S)) continue;
+    const out = [];
+    let j = i + 1;
+    for (; j < lines.length; j++) {
+      const t = lines[j];
+      if (E ? norm(t).includes(E) : (isHeading(t) && !norm(t).includes(S))) break;
+      if (norm(t).includes(S)) continue;
+      out.push(t);
+    }
+    blocks.push(joinLines(out));
+    i = j - 1;
+  }
+  if (!blocks.length) return { text: '', warn: 'Start heading not found' };
+  return { text: blocks.filter(Boolean).join('\n\n...\n\n'), warn: blocks.length > 1 ? `Heading found ${blocks.length} times; all kept` : '' };
+}
+
+// Rejoin narrow-column wrapping ("improved executive / functioning skills")
+function joinLines(lines) {
+  let out = '';
+  for (const l of lines) {
+    if (!out) { out = l; continue; }
+    const prev = out[out.length - 1];
+    const wrapped = !/[.!?:;]$/.test(out) && /^[a-z(,]/.test(l) && !l.includes('|');
+    out += (wrapped ? ' ' : '\n') + l;
+    void prev;
+  }
+  return out;
+}
+
+// ---------- Scrubbing ----------
+const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const splitList = s => (s || '').split(',').map(t => t.trim()).filter(Boolean);
+
+function replaceWord(text, word, rep) {
+  // Matches the word as written and in ALL CAPS, plus possessives naturally
+  const forms = [...new Set([word, word.toUpperCase()])].map(esc).join('|');
+  return text.replace(new RegExp(`(?<![A-Za-z])(?:${forms})(?![A-Za-z])`, 'g'), rep);
+}
+
+function scrub(st, label, globalExtra) {
+  let t = st.section;
+  const pairs = [];
+  if (st.first && st.last) {
+    pairs.push([`${st.first} ${st.last}`, label], [`${st.last}, ${st.first}`, label]);
+  }
+  splitList(st.nick).forEach(n => pairs.push([n, label]));
+  if (st.first) pairs.push([st.first, label]);
+  if (st.last) pairs.push([st.last, label]);
+  [...globalExtra, ...splitList(st.extra)].forEach(n => {
+    pairs.push([n, '[NAME]']);
+    n.split(/\s+/).filter(w => /^[A-Z][a-z'\-]{1,}$/.test(w) && !/^(Mr|Mrs|Ms|Dr|Miss)$/.test(w))
+      .forEach(w => pairs.push([w, '[NAME]']));
+  });
+  pairs.sort((a, b) => b[0].length - a[0].length);
+  for (const [w, rep] of pairs) t = replaceWord(t, w, rep);
+
+  return t
+    .replace(/[\w.+\-]+@[\w\-]+\.[\w.\-]+/g, '[EMAIL]')
+    .replace(/(?:\+?1[\s.\-]?)?\(?\d{3}\)?[\s.\-]?\d{3}[\s.\-]?\d{4}\b/g, '[PHONE]')
+    .replace(/\b\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}\b/g, '[DATE]')
+    .replace(/\b\d{4}-\d{2}-\d{2}\b/g, '[DATE]')
+    .replace(/\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}\b/gi, '[DATE]')
+    .replace(/\b\d{5,}\b/g, '[ID]');
+}
+
+// ---------- Review highlighting ----------
+const COMMON = new Set(('student students iep plan team teacher teachers staff school class classroom grade music art pe ' +
+  'english math ela reading writing science social studies the a an and or he she they his her their ' +
+  'will when with for to in on at by of as if is are be may can should provide provided given use uses ' +
+  'monday tuesday wednesday thursday friday january february march april june july august september october ' +
+  'november december accommodations modifications general education special services specialist ' +
+  'speech occupational physical therapy counselor nurse para paraprofessional aide adult adults ' +
+  'all each per daily weekly frequency location duration setting area areas none other yes no').split(' '));
+
+function escHtml(s) { return s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+function highlight(t) {
+  const re = /\[(?:NAME|EMAIL|PHONE|DATE|ID)\]|Student \d+|\b[A-Z]\.[A-Z]\.\d*|\b[A-Z][a-z'\u2019]+\b/g;
+  let html = '', last = 0, checks = 0, m;
+  while ((m = re.exec(t))) {
+    html += escHtml(t.slice(last, m.index));
+    const w = m[0];
+    if (w.startsWith('[') || /^Student \d+$/.test(w) || /^[A-Z]\.[A-Z]\.\d*$/.test(w)) {
+      html += `<mark class="ok">${escHtml(w)}</mark>`;
+    } else {
+      const before = t.slice(0, m.index).replace(/[ \t]+$/, '');
+      const sentenceStart = before === '' || /[.!?:;|•\-\u2013\n(]$/.test(before);
+      if (!sentenceStart && !COMMON.has(w.toLowerCase())) {
+        html += `<mark class="check">${escHtml(w)}</mark>`;
+        checks++;
+      } else {
+        html += escHtml(w);
+      }
+    }
+    last = m.index + w.length;
+  }
+  html += escHtml(t.slice(last));
+  return { html, checks };
+}
+
+// ---------- Rendering ----------
+function globalExtra() { return splitList($('extraNames').value); }
+
+// One label per student (null if excluded): initials or "Student N"
+function labels() {
+  const mode = $('labelMode').value;
+  let n = 0;
+  const seen = {};
+  return students.map(st => {
+    if (st.exclude) return null;
+    n++;
+    const f = (st.first || '').trim(), l = (st.last || '').trim();
+    if (mode !== 'initials' || !f || !l) return `Student ${n}`;
+    const base = `${f[0].toUpperCase()}.${l[0].toUpperCase()}.`;
+    seen[base] = (seen[base] || 0) + 1;
+    return seen[base] === 1 ? base : `${base}${seen[base]}`;
+  });
+}
+
+function render() {
+  const list = $('list');
+  list.innerHTML = '';
+  const labs = labels();
+  const extra = globalExtra();
+  let totalChecks = 0, included = 0;
+
+  students.forEach((st, i) => {
+    const lab = labs[i];
+    const card = document.createElement('div');
+    card.className = 'card';
+
+    let status = '', cls = 'ok';
+    if (!st.section) { status = st.warn || 'No section text found'; cls = 'bad'; }
+    else if (!st.first && !st.last) { status = 'Name not detected: type it in'; cls = 'bad'; }
+    else if (st.warn) { status = st.warn; cls = 'warn'; }
+
+    const scrubbed = st.section ? scrub(st, lab || 'Student', extra) : '';
+    const { html, checks } = highlight(scrubbed);
+    if (!st.exclude) { totalChecks += checks; included++; }
+    if (!status) { status = checks ? `${checks} word${checks > 1 ? 's' : ''} to check` : 'Looks clean'; cls = checks ? 'warn' : 'ok'; }
+    st.scrubbed = scrubbed;
+
+    card.innerHTML = `
+      <div class="card-head">
+        <div class="tag">${st.exclude ? 'Excluded' : escHtml(lab)}</div>
+        <div class="f"><label>First name</label><input type="text" data-k="first" value="${escHtml(st.first)}"></div>
+        <div class="f"><label>Last name</label><input type="text" data-k="last" value="${escHtml(st.last)}"></div>
+        <div class="f"><label>Nicknames</label><input type="text" data-k="nick" value="${escHtml(st.nick)}" placeholder="comma separated"></div>
+        <div class="f wide"><label>Also remove (this student)</label><input type="text" data-k="extra" value="${escHtml(st.extra)}" placeholder="missed names, comma separated"></div>
+        <span class="status ${cls}">${escHtml(status)}</span>
+        <label class="exclude"><input type="checkbox" data-k="exclude" ${st.exclude ? 'checked' : ''}> Exclude</label>
+      </div>
+      <div class="preview">${html || '<span class="hint">Nothing extracted.</span>'}</div>`;
+
+    card.querySelectorAll('[data-k]').forEach(inp => {
+      const k = inp.dataset.k;
+      inp.addEventListener(k === 'exclude' ? 'change' : 'change', () => {
+        st[k] = k === 'exclude' ? inp.checked : inp.value.trim();
+        render();
+      });
+    });
+    list.appendChild(card);
+  });
+
+  const ready = included > 0;
+  $('dlText').disabled = !ready;
+  $('dlKey').disabled = !ready;
+  $('summary').textContent = students.length
+    ? `${included} student${included === 1 ? '' : 's'} included. ${totalChecks} highlighted word${totalChecks === 1 ? '' : 's'} to review before downloading.`
+    : 'No files loaded.';
+}
+
+// ---------- Loading files ----------
+async function addFiles(fileList) {
+  const pdfs = [...fileList].filter(f => /\.pdf$/i.test(f.name));
+  $('summary').textContent = `Reading ${pdfs.length} file(s)...`;
+  for (const f of pdfs) {
+    try {
+      const pages = await readPdf(f);
+      const all = pages.flat();
+      const name = detectName(all);
+      const body = dropRepeated(pages);
+      const { text, warn } = extractSection(body, $('startH').value, $('endH').value);
+      students.push({ file: f.name, pages, first: name.first, last: name.last, nick: '', extra: '', section: text, warn, exclude: false });
+    } catch (e) {
+      students.push({ file: f.name, pages: [], first: '', last: '', nick: '', extra: '', section: '', warn: 'Could not read this PDF', exclude: true });
+    }
+  }
+  render();
+}
+
+function reextract() {
+  students.forEach(st => {
+    if (!st.pages.length) return;
+    const { text, warn } = extractSection(dropRepeated(st.pages), $('startH').value, $('endH').value);
+    st.section = text; st.warn = warn;
+  });
+  render();
+}
+
+// ---------- Downloads ----------
+function download(name, text, type) {
+  const blob = new Blob([text], { type });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function fileBase() {
+  return ($('classLabel').value.trim() || 'class').replace(/[^a-z0-9]+/gi, '-');
+}
+
+$('dlText').addEventListener('click', () => {
+  const labs = labels();
+  const parts = students.map((st, i) => st.exclude ? null : `=== ${labs[i]} ===\n${st.scrubbed || '(nothing extracted)'}`).filter(Boolean);
+  download(`${fileBase()}-scrubbed.txt`, parts.join('\n\n') + '\n', 'text/plain');
+});
+
+$('dlKey').addEventListener('click', () => {
+  const labs = labels();
+  const q = s => `"${String(s).replace(/"/g, '""')}"`;
+  const rows = students.map((st, i) => st.exclude ? null : [q(labs[i]), q(`${st.first} ${st.last}`.trim()), q(st.file)].join(',')).filter(Boolean);
+  download(`${fileBase()}-KEY-do-not-share.csv`, 'Label,Name,File\n' + rows.join('\n') + '\n', 'text/csv');
+});
+
+$('clear').addEventListener('click', () => { students.length = 0; render(); });
+
+// ---------- Inputs ----------
+$('pick').addEventListener('click', () => $('files').click());
+$('files').addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
+const drop = $('drop');
+['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => addFiles(e.dataTransfer.files));
+['startH', 'endH'].forEach(id => $(id).addEventListener('change', reextract));
+$('extraNames').addEventListener('change', render);
+$('classLabel').addEventListener('change', render);
+$('labelMode').addEventListener('change', render);
+
+render();
+</script>
+</body>
+</html>
