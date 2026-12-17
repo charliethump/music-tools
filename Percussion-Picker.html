@@ -104,8 +104,9 @@
   .inst-rows { display: flex; flex-direction: column; gap: 8px; }
   .inst-row {
     display: grid;
-    grid-template-columns: 54px 40px 170px 1fr auto auto;
+    grid-template-columns: 22px 54px 40px 170px 1fr auto auto;
     align-items: center;
+    background: #fff;
     gap: 10px;
     padding: 6px 8px;
     border: 1px solid var(--line);
@@ -114,6 +115,15 @@
   .inst-row img.pic { width: 54px; height: 44px; object-fit: contain; }
   .inst-row img.sym { width: 36px; height: 36px; object-fit: contain; }
   .inst-row input[type=text] { width: 100%; }
+  .grip {
+    width: 22px; height: 40px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: grab; touch-action: none; color: #9aa3ae; border-radius: 6px;
+  }
+  .grip:hover { background: #eef0f3; color: var(--ink-soft); }
+  .grip svg { pointer-events: none; }
+  .inst-row.dragging { box-shadow: 0 8px 22px rgba(0,0,0,0.18); border-color: var(--accent); position: relative; z-index: 2; }
+  .inst-rows.is-dragging, .inst-rows.is-dragging * { cursor: grabbing !important; user-select: none; }
   .count { display: flex; align-items: center; gap: 4px; }
   .count input { width: 56px; text-align: center; }
   .add-row { display: flex; gap: 8px; margin-top: 12px; align-items: center; }
@@ -127,7 +137,7 @@
   .coverage.ok { background: #e7f5ea; color: var(--good); }
   .coverage.short { background: #fbe7e7; color: var(--bad); }
   .coverage.empty { background: #eef0f3; color: var(--ink-soft); }
-  .col-head { display: grid; grid-template-columns: 54px 40px 170px 1fr auto auto; gap: 10px; padding: 0 8px 4px; font-size: 0.78rem; color: var(--ink-soft); font-weight: bold; }
+  .col-head { display: grid; grid-template-columns: 22px 54px 40px 170px 1fr auto auto; gap: 10px; padding: 0 8px 4px; font-size: 0.78rem; color: var(--ink-soft); font-weight: bold; }
 
   /* ---------- Picker view (student-facing) ---------- */
   #picker { height: 100%; display: flex; flex-direction: column; }
@@ -185,16 +195,74 @@
   .next-list li:nth-child(2) { opacity: 0.75; }
   .next-list li:nth-child(3) { opacity: 0.55; }
   .next-list li.more { font-size: 0.9rem; font-weight: normal; color: var(--ink-soft); opacity: 1; }
-  .chosen { flex: 1; min-height: 0; overflow-y: auto; margin-top: 6px; }
-  .chosen-row { display: flex; align-items: center; gap: 10px; padding: 4px 0; font-size: 1.05rem; }
-  .chosen-row img { width: 28px; height: 28px; object-fit: contain; flex: none; }
-  .chosen-row .who { font-weight: bold; }
-  .chosen-row .what { color: var(--ink-soft); font-size: 0.9rem; margin-left: auto; text-align: right; }
-  .chosen-row.absent .who { color: var(--ink-soft); font-weight: normal; text-decoration: line-through; }
-  .chosen-row.fresh { animation: fresh 0.6s ease-out; }
-  @keyframes fresh { from { background: #fff6c8; } to { background: transparent; } }
+  .order {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-rows: repeat(var(--rows, 10), var(--rh, 34px));
+    column-gap: 10px;
+    align-content: start;
+    overflow: hidden;
+    margin-top: 6px;
+  }
+  .orow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 8px;
+    border-radius: 8px;
+    font-size: var(--rf, 1.05rem);
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .orow .num { color: var(--ink-soft); font-size: 0.75em; min-width: 1.5em; text-align: right; flex: none; }
+  .orow .nm { font-weight: bold; overflow: hidden; text-overflow: ellipsis; }
+  .orow img { height: calc(var(--rh, 34px) * 0.72); width: calc(var(--rh, 34px) * 0.72); object-fit: contain; margin-left: auto; flex: none; }
+  .orow .ab { margin-left: auto; font-size: 0.7em; color: var(--ink-soft); flex: none; }
+  .orow.done .nm { color: var(--ink-soft); }
+  .orow.absent .nm { color: var(--ink-soft); font-weight: normal; text-decoration: line-through; }
+  .orow.cur { background: #fff1bd; box-shadow: inset 4px 0 0 #e0a800; }
+  .orow.fresh { animation: fresh 0.6s ease-out; }
+  .order.pre .nm, .order.shuffling .nm { color: var(--ink-soft); font-weight: normal; }
+  @keyframes fresh { from { background: #d6f0dc; } to { background: transparent; } }
 
-  .stage { display: flex; gap: 14px; min-height: 0; min-width: 0; }
+  .stage { display: flex; gap: 14px; min-height: 0; min-width: 0; position: relative; }
+  .stage .inst { transition: opacity 0.8s ease; }
+  .stage.veiled .inst { opacity: 0.15; }
+  .veil {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 28px;
+    padding: 16px 30px;
+    transition: opacity 0.5s ease;
+  }
+  .veil.fade { opacity: 0; pointer-events: none; }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-content: center;
+    gap: 0.35em;
+    max-width: 1100px;
+    font-size: var(--cf, 30px);
+  }
+  .chip, .chip-fly {
+    font-family: "Medrano", Arial, sans-serif;
+    background: #fff;
+    border: 2px solid var(--line);
+    border-radius: 999px;
+    padding: 0.18em 0.65em;
+    line-height: 1.2;
+    white-space: nowrap;
+    box-shadow: 0 2px 0 rgba(0,0,0,0.06);
+  }
+  .chip-fly { position: fixed; left: 0; top: 0; margin: 0; z-index: 30; pointer-events: none; transform-origin: 0 0; }
+  .order-hint { color: var(--ink-soft); font-size: 1.05rem; text-align: center; align-self: center; justify-self: center; grid-row: 1 / -1; padding: 40px 10px; }
   .inst {
     flex: 1 1 0;
     min-width: 0;
@@ -216,7 +284,8 @@
     text-shadow: 0 0 1px rgba(0,0,0,0.55), 0 2px 0 rgba(0,0,0,0.22);
   }
   .inst .left { font-size: 0.9rem; color: var(--ink-soft); margin: 2px 0 8px; font-weight: bold; }
-  .inst .left .key { display: inline-block; border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; margin-right: 6px; font-size: 0.78rem; background: #fff; }
+  .inst .key { font-size: 0.85rem; font-weight: bold; color: var(--ink-soft); border: 1px solid var(--line); border-radius: 6px; padding: 1px 8px; background: #fff; margin-bottom: 4px; }
+  .inst .key.none { visibility: hidden; }
   .inst.empty .pic img { opacity: 0.3; }
   .inst.empty .label { opacity: 0.4; }
   .stack {
@@ -300,7 +369,7 @@
 
   @media (max-width: 820px) {
     .setup-main { grid-template-columns: 1fr; }
-    .inst-row, .col-head { grid-template-columns: 44px 32px 1fr 1fr auto auto; }
+    .inst-row, .col-head { grid-template-columns: 22px 44px 32px 1fr 1fr auto auto; }
   }
 </style>
 </head>
@@ -310,6 +379,7 @@
 <section id="setup" hidden>
   <header class="bar">
     <h1>Percussion Picker <span class="sub">Setup</span></h1>
+    <button id="setupUndo" title="Undo (Ctrl+Z)" disabled>Undo</button>
     <button id="copyLink">Copy class link</button>
     <button id="startBtn" class="primary">Open picker &rarr;</button>
   </header>
@@ -333,7 +403,7 @@
 
     <div class="card">
       <h2>Instruments</h2>
-      <div class="col-head"><span>Picture</span><span>Symbol</span><span>Instrument</span><span>Name on screen</span><span>How many</span><span></span></div>
+      <div class="col-head"><span></span><span>Picture</span><span>Symbol</span><span>Instrument</span><span>Name on screen</span><span>How many</span><span></span></div>
       <div class="inst-rows" id="instRows"></div>
       <div class="add-row">
         <select id="addSelect" aria-label="Instrument to add"></select>
@@ -361,16 +431,11 @@
   <div class="pick-main">
     <aside class="side">
       <div class="kicker" id="nowKicker">Choosing order</div>
-      <div class="now">
-        <button id="randomize">Randomize!</button>
+      <div class="now" id="nowBox">
         <div id="bigName" hidden></div>
       </div>
-      <div id="nextWrap" hidden>
-        <div class="kicker">Up next</div>
-        <ol class="next-list" id="nextList"></ol>
-      </div>
-      <div class="kicker" id="chosenKicker" hidden>Chosen</div>
-      <div class="chosen" id="chosen"></div>
+      <div class="kicker" id="orderKicker">Class list</div>
+      <div class="order" id="orderList"></div>
     </aside>
     <main class="stage" id="stage"></main>
   </div>
@@ -648,6 +713,88 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
   }
   function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
+  /* ----- Setup undo ----- */
+  let undoStack = [], lastSnap = null, typingTimer = null;
+  function snap() {
+    return JSON.stringify({ t: $('className').value, h: $('heading').value, n: $('names').value, i: cfg.i });
+  }
+  function commit() {
+    clearTimeout(typingTimer); typingTimer = null;
+    const s = snap();
+    if (lastSnap !== null && s !== lastSnap) {
+      undoStack.push(lastSnap);
+      if (undoStack.length > 200) undoStack.shift();
+    }
+    lastSnap = s;
+    $('setupUndo').disabled = undoStack.length === 0;
+  }
+  // Typing is grouped: one undo step per burst of typing
+  function commitSoon() {
+    clearTimeout(typingTimer);
+    typingTimer = setTimeout(commit, 700);
+  }
+  function setupUndo() {
+    if (typingTimer) commit();
+    if (!undoStack.length) return;
+    const s = JSON.parse(undoStack.pop());
+    lastSnap = JSON.stringify(s);
+    $('className').value = s.t;
+    $('heading').value = s.h;
+    $('names').value = s.n;
+    cfg.i = s.i;
+    renderRows();
+    syncFromSetup();
+    $('setupUndo').disabled = undoStack.length === 0;
+    toast('Undone');
+  }
+  $('setupUndo').addEventListener('click', setupUndo);
+  document.addEventListener('keydown', e => {
+    if ($('setup').hidden) return;
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+      // Inside a text box, let the browser undo the typing itself
+      if (e.target.matches && e.target.matches('input[type=text], input[type=number], textarea')) return;
+      e.preventDefault();
+      setupUndo();
+    }
+  });
+
+  /* ----- Drag to reorder ----- */
+  function startDrag(e, el) {
+    if (e.button !== undefined && e.button !== 0) return;
+    e.preventDefault();
+    if (typingTimer) commit();
+    const box = $('instRows');
+    el.classList.add('dragging');
+    box.classList.add('is-dragging');
+    const move = ev => {
+      const y = ev.clientY;
+      const rows = [...box.children].filter(r => r !== el);
+      let before = null;
+      for (const r of rows) {
+        const b = r.getBoundingClientRect();
+        if (y < b.top + b.height / 2) { before = r; break; }
+      }
+      if (before) { if (el.nextElementSibling !== before) box.insertBefore(el, before); }
+      else if (box.lastElementChild !== el) box.appendChild(el);
+    };
+    const end = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      el.classList.remove('dragging');
+      box.classList.remove('is-dragging');
+      const newOrder = [...box.children].map(r => cfg.i[+r.dataset.i]);
+      const changed = newOrder.some((r, j) => r !== cfg.i[j]);
+      cfg.i = newOrder;
+      renderRows();
+      syncFromSetup();
+      if (changed) commit();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+  }
+
   function renderRows() {
     const box = $('instRows');
     box.innerHTML = '';
@@ -655,10 +802,12 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
       const lib = LIB_BY_ID[row[0]];
       const el = document.createElement('div');
       el.className = 'inst-row';
+      el.dataset.i = idx;
       const used = new Set(cfg.i.map(r => r[0]));
       const opts = LIB.filter(x => x.id === row[0] || !used.has(x.id))
         .map(x => `<option value="${x.id}"${x.id === row[0] ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
       el.innerHTML = `
+        <div class="grip" title="Drag to reorder" aria-hidden="true"><svg width="12" height="20" viewBox="0 0 12 20" fill="currentColor"><circle cx="3" cy="4" r="1.8"/><circle cx="9" cy="4" r="1.8"/><circle cx="3" cy="10" r="1.8"/><circle cx="9" cy="10" r="1.8"/><circle cx="3" cy="16" r="1.8"/><circle cx="9" cy="16" r="1.8"/></svg></div>
         <img class="pic" src="${lib.img}" alt="">
         <img class="sym" src="${lib.sym}" alt="">
         <select tabindex="-1" aria-label="Instrument">${opts}</select>
@@ -669,19 +818,21 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
           <button class="icon plus" tabindex="-1" aria-label="One more">+</button>
         </div>
         <button class="icon rm" tabindex="-1" aria-label="Remove instrument" title="Remove">&times;</button>`;
-      el.querySelector('select').addEventListener('change', e => { row[0] = e.target.value; renderRows(); syncFromSetup(); });
+      el.querySelector('.grip').addEventListener('pointerdown', e => startDrag(e, el));
+      el.querySelector('select').addEventListener('change', e => { if (typingTimer) commit(); row[0] = e.target.value; renderRows(); syncFromSetup(); commit(); });
       el.querySelector('.lbl').addEventListener('input', e => {
         const v = e.target.value.trim();
         if (v) row[2] = v; else row.length = 2;
         syncFromSetup();
+        commitSoon();
       });
       const num = el.querySelector('.num');
-      const setN = v => { row[1] = Math.max(0, Math.min(40, v)); num.value = row[1]; syncFromSetup(); };
-      num.addEventListener('input', () => { row[1] = Math.max(0, Math.min(40, parseInt(num.value, 10) || 0)); syncFromSetup(); });
+      const setN = v => { if (typingTimer) commit(); row[1] = Math.max(0, Math.min(40, v)); num.value = row[1]; syncFromSetup(); commit(); };
+      num.addEventListener('input', () => { row[1] = Math.max(0, Math.min(40, parseInt(num.value, 10) || 0)); syncFromSetup(); commitSoon(); });
       num.addEventListener('blur', () => { num.value = row[1]; });
       el.querySelector('.minus').addEventListener('click', () => setN(row[1] - 1));
       el.querySelector('.plus').addEventListener('click', () => setN(row[1] + 1));
-      el.querySelector('.rm').addEventListener('click', () => { cfg.i.splice(idx, 1); renderRows(); syncFromSetup(); });
+      el.querySelector('.rm').addEventListener('click', () => { if (typingTimer) commit(); cfg.i.splice(idx, 1); renderRows(); syncFromSetup(); commit(); toast('Removed - Undo brings it back'); });
       box.appendChild(el);
     });
     const used = new Set(cfg.i.map(r => r[0]));
@@ -692,10 +843,11 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
   $('addBtn').addEventListener('click', () => {
     const id = $('addSelect').value;
     if (!id) return;
+    if (typingTimer) commit();
     cfg.i.push([id, 5]);
-    renderRows(); syncFromSetup();
+    renderRows(); syncFromSetup(); commit();
   });
-  ['className', 'heading', 'names'].forEach(id => $(id).addEventListener('input', syncFromSetup));
+  ['className', 'heading', 'names'].forEach(id => $(id).addEventListener('input', () => { syncFromSetup(); commitSoon(); }));
   $('copyLink').addEventListener('click', () => copyText(pickerLink(), 'Class link copied'));
   $('startBtn').addEventListener('click', () => { if (!$('startBtn').disabled) openPicker(); });
 
@@ -709,6 +861,8 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     renderRows();
     setHash(true);
     updateCoverage();
+    undoStack = []; clearTimeout(typingTimer); typingTimer = null; lastSnap = snap();
+    $('setupUndo').disabled = true;
     document.title = 'Percussion Picker - Setup';
   }
 
@@ -755,9 +909,10 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
       const col = document.createElement('div');
       col.className = 'inst';
       col.innerHTML = `
+        <div class="key${k < 9 ? '' : ' none'}">${k < 9 ? k + 1 : '-'}</div>
         <div class="pic"><img src="${lib.img}" alt=""></div>
         <div class="label" style="color:${lib.color}">${esc(labelOf(row))}</div>
-        <div class="left">${k < 9 ? `<span class="key">${k + 1}</span>` : ''}<span class="n"></span></div>
+        <div class="left"><span class="n"></span></div>
         <div class="stack"></div>`;
       col.querySelector('.stack').addEventListener('click', e => {
         const b = e.target.closest('.s');
@@ -765,6 +920,13 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
       });
       st.appendChild(col);
     });
+    const veil = document.createElement('div');
+    veil.className = 'veil';
+    veil.id = 'veil';
+    veil.innerHTML = `<div class="chips" id="chips">${cfg.s.map((n, j) => `<span class="chip" data-j="${j}">${esc(n)}</span>`).join('')}</div>
+      <button id="randomize">Randomize!</button>`;
+    veil.querySelector('#randomize').addEventListener('click', randomize);
+    st.appendChild(veil);
     fitStage();
   }
 
@@ -793,6 +955,18 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     });
   }
 
+  // Biggest chip size that still fits every name on the stage
+  function fitChips() {
+    const veil = $('veil'), chips = $('chips');
+    if (!veil || veil.hidden) return;
+    let fs = 44;
+    chips.style.setProperty('--cf', fs + 'px');
+    while (fs > 14 && (veil.scrollHeight > veil.clientHeight + 1 || chips.scrollWidth > veil.clientWidth)) {
+      fs -= 2;
+      chips.style.setProperty('--cf', fs + 'px');
+    }
+  }
+
   function fitBigName() {
     const el = $('bigName');
     if (el.classList.contains('done')) { el.style.fontSize = ''; return; }
@@ -800,6 +974,40 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     const max = el.parentElement.clientWidth - 8;
     let fs = parseFloat(getComputedStyle(el).fontSize);
     while (el.scrollWidth > max && fs > 18) { fs -= 2; el.style.fontSize = fs + 'px'; }
+  }
+
+  // Full list on the left: before the shuffle, while shuffling, and the chosen order with each pick filled in
+  function renderOrder(names, cur, mode) {
+    const box = $('orderList');
+    box.className = 'order' + (mode ? ' ' + mode : '');
+    $('orderKicker').textContent = mode === 'pre' ? 'Class list' : mode === 'shuffling' ? 'Order' : 'Order';
+    if (mode === 'pre' || mode === 'shuffling') {
+      $('orderKicker').textContent = mode === 'pre' ? 'Choosing order' : 'Order';
+      box.style.setProperty('--rows', 1);
+      box.innerHTML = `<div class="order-hint">${mode === 'pre' ? 'The order will appear here' : 'Shuffling...'}</div>`;
+      return;
+    }
+    const n = names.length;
+    const H = box.clientHeight || 400;
+    const cols = n > 12 ? 2 : 1;
+    const rows = Math.max(1, Math.ceil(n / cols));
+    const rh = Math.max(18, Math.min(46, Math.floor(H / rows)));
+    box.style.setProperty('--rows', rows);
+    box.style.setProperty('--rh', rh + 'px');
+    box.style.setProperty('--rf', Math.max(11, Math.min(22, Math.round(rh * 0.5))) + 'px');
+    const parts = names.map((nm, j) => {
+      let cls = 'orow', tail = '';
+      if (!mode) {
+        const hh = hist[j];
+        if (hh) {
+          cls += hh.k < 0 ? ' absent' : ' done';
+          if (hh.fresh) cls += ' fresh';
+          tail = hh.k < 0 ? '<span class="ab">absent</span>' : `<img src="${LIB_BY_ID[cfg.i[hh.k][0]].sym}" alt="">`;
+        } else if (j === cur) cls += ' cur';
+      }
+      return `<div class="${cls}"><span class="num">${mode === 'pre' ? '' : j + 1}</span><span class="nm">${esc(nm)}</span>${tail}</div>`;
+    });
+    box.innerHTML = parts.join('');
   }
 
   function renderPicker(animateName) {
@@ -826,11 +1034,24 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
       col.classList.toggle('empty', n === 0);
     });
 
+    // Names on stage before the shuffle
+    if (!busy) {
+      $('stage').classList.toggle('veiled', !order);
+      const veil = $('veil');
+      veil.hidden = !!order;
+      veil.classList.remove('fade');
+      if (!order) {
+        [...veil.querySelectorAll('.chip')].forEach(c => { c.style.visibility = ''; c.style.transform = ''; });
+        fitChips();
+      }
+    }
+
     // Left side
     const big = $('bigName');
-    $('randomize').hidden = !!order || busy;
-    big.hidden = !order && !busy;
-    $('nowKicker').textContent = !order ? 'Choosing order' : finished() ? 'All done' : 'Now choosing';
+    $('nowBox').hidden = !order && !busy;
+    big.hidden = !order;
+    $('nowKicker').textContent = !order ? '' : finished() ? 'All done' : 'Now choosing';
+    $('nowKicker').hidden = !order;
     if (order && !busy) {
       big.classList.remove('shuffling', 'land');
       if (finished()) {
@@ -844,32 +1065,8 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
       fitBigName();
     }
 
-    const nl = $('nextList');
-    nl.innerHTML = '';
-    if (order && !busy) {
-      const next = order.slice(pos() + 1, pos() + 4);
-      next.forEach(nm => { const li = document.createElement('li'); li.textContent = nm; nl.appendChild(li); });
-      const more = order.length - pos() - 1 - next.length;
-      if (more > 0) { const li = document.createElement('li'); li.className = 'more'; li.textContent = '+ ' + more + ' more'; nl.appendChild(li); }
-    }
-    $('nextWrap').hidden = !order || busy || nl.children.length === 0;
-
-    const ch = $('chosen');
-    ch.innerHTML = '';
-    for (let j = hist.length - 1; j >= 0; j--) {
-      const h = hist[j];
-      const row = document.createElement('div');
-      row.className = 'chosen-row' + (h.k < 0 ? ' absent' : '') + (j === hist.length - 1 && h.fresh ? ' fresh' : '');
-      if (h.k >= 0) {
-        const lib = LIB_BY_ID[cfg.i[h.k][0]];
-        row.innerHTML = `<img src="${lib.sym}" alt=""><span class="who">${esc(order[j])}</span><span class="what">${esc(labelOf(cfg.i[h.k]))}</span>`;
-      } else {
-        row.innerHTML = `<img alt="" style="visibility:hidden"><span class="who">${esc(order[j])}</span><span class="what">absent</span>`;
-      }
-      ch.appendChild(row);
-    }
-    hist.forEach(h => delete h.fresh);
-    $('chosenKicker').hidden = hist.length === 0;
+    if (!busy) renderOrder(order || cfg.s, order ? pos() : -1, order ? '' : 'pre');
+    hist.forEach(hh => delete hh.fresh);
 
     $('undoBtn').disabled = busy || !order || hist.length === 0;
     $('absentBtn').disabled = busy || !order || finished();
@@ -879,42 +1076,98 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     updateSoundBtn();
   }
 
-  function randomize() {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+
+  // Move chips to new spots with a quick slide (FLIP)
+  function flipChips(chipsBox, reorder, dur) {
+    const chips = [...chipsBox.children];
+    const before = new Map(chips.map(c => [c, c.getBoundingClientRect()]));
+    reorder(chips);
+    chips.forEach(c => {
+      const a = before.get(c), b = c.getBoundingClientRect();
+      const dx = a.left - b.left, dy = a.top - b.top;
+      if (!dx && !dy) return;
+      c.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
+        { duration: dur, easing: 'cubic-bezier(.3,.7,.3,1)' });
+    });
+  }
+
+  async function randomize() {
     if (order || busy || !cfg.s.length) return;
     busy = true;
-    const final = shuffle(cfg.s);
+    ctx();
+    const veil = $('veil'), chipsBox = $('chips');
+    $('randomize').style.visibility = 'hidden';
+    renderOrder(null, -1, 'shuffling');
+    $('nowBox').hidden = true;
+
+    // 1. Chips shuffle around the stage a few times
+    const rounds = 7;
+    for (let r = 0; r < rounds; r++) {
+      flipChips(chipsBox, chips => shuffle(chips).forEach(c => chipsBox.appendChild(c)), 260);
+      sfx.tick();
+      setTimeout(sfx.tick, 90);
+      await wait(150 + r * 35);
+    }
+    await wait(250);
+
+    // 2. Final order: chips line up in order on stage
+    const idx = shuffle(cfg.s.map((_, j) => j));
+    const final = idx.map(j => cfg.s[j]);
+    const chipByJ = new Map([...chipsBox.children].map(c => [+c.dataset.j, c]));
+    flipChips(chipsBox, () => idx.forEach(j => chipsBox.appendChild(chipByJ.get(j))), 420);
+    sfx.land();
+    await wait(650);
+
+    // 3. Chips fly one by one into the order list; instruments come back
+    hist = [];
+    $('nowBox').hidden = false;
     const big = $('bigName');
     big.hidden = false;
-    $('randomize').hidden = true;
-    big.classList.remove('done', 'land');
-    big.classList.add('shuffling');
-    $('nowKicker').textContent = 'Shuffling...';
-    // Names flicker fast, then slow down
-    const steps = 26;
-    let i = 0, last = '';
-    const step = () => {
-      if (i >= steps) {
-        busy = false;
-        order = final; hist = [];
-        saveProgress();
-        sfx.land();
-        renderPicker(true);
-        return;
-      }
-      let nm;
-      do { nm = cfg.s[randInt(cfg.s.length)]; } while (cfg.s.length > 1 && nm === last);
-      last = nm;
-      big.textContent = nm;
-      fitBigName();
-      sfx.tick();
-      i++;
-      const t = i / steps;
-      setTimeout(step, 45 + Math.pow(t, 3) * 260);
-    };
-    renderPicker(false);
-    big.hidden = false;
-    $('nowKicker').textContent = 'Shuffling...';
-    step();
+    big.classList.remove('done', 'shuffling', 'land');
+    big.textContent = '\u00a0';
+    $('nowKicker').hidden = false;
+    $('nowKicker').textContent = 'Now choosing';
+    // Build the real list with the order set, rows hidden until their chip lands
+    order = final;
+    renderOrder(final, -1, '');
+    order = null;
+    const rows = [...$('orderList').children];
+    rows.forEach(r => { r.style.opacity = '0'; });
+    $('stage').classList.remove('veiled');
+    const stagger = Math.max(35, Math.min(90, 1600 / final.length));
+    final.forEach((nm, i) => {
+      setTimeout(() => {
+        const chip = chipByJ.get(idx[i]);
+        const from = chip.getBoundingClientRect();
+        const target = rows[i].querySelector('.nm');
+        const to = target.getBoundingClientRect();
+        const fly = document.createElement('div');
+        fly.className = 'chip-fly';
+        fly.textContent = nm;
+        fly.style.fontSize = getComputedStyle(chip).fontSize;
+        document.body.appendChild(fly);
+        chip.style.visibility = 'hidden';
+        const scale = Math.max(0.2, to.height / from.height);
+        fly.animate([
+          { transform: `translate(${from.left}px, ${from.top}px) scale(1)`, opacity: 1 },
+          { transform: `translate(${to.left - 6}px, ${to.top - 4}px) scale(${scale})`, opacity: 0.7 }
+        ], { duration: 520, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' }).onfinish = () => {
+          fly.remove();
+          rows[i].style.opacity = '1';
+        };
+        if (i % 2 === 0) sfx.tick();
+      }, i * stagger);
+    });
+    veil.classList.add('fade');
+    await wait(final.length * stagger + 600);
+
+    busy = false;
+    order = final; hist = [];
+    saveProgress();
+    sfx.land();
+    renderPicker(true);
+    $('randomize').style.visibility = '';
   }
 
   function assign(k, btn) {
@@ -961,6 +1214,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     order = null; hist = [];
     saveProgress();
     $('summary').hidden = true;
+    buildStage();
     renderPicker(false);
   }
 
@@ -1007,7 +1261,6 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
   $('summary').addEventListener('click', e => { if (e.target === $('summary')) $('summary').hidden = true; });
 
   /* ================= Picker controls ================= */
-  $('randomize').addEventListener('click', randomize);
   $('undoBtn').addEventListener('click', undo);
   $('absentBtn').addEventListener('click', markAbsent);
   $('summaryBtn').addEventListener('click', openSummary);
@@ -1048,7 +1301,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
   let rt = null;
   window.addEventListener('resize', () => {
     clearTimeout(rt);
-    rt = setTimeout(() => { if (!$('picker').hidden) { fitStage(); fitBigName(); } }, 120);
+    rt = setTimeout(() => { if (!$('picker').hidden) { fitStage(); fitBigName(); if (!busy) { renderOrder(order || cfg.s, order ? pos() : -1, order ? '' : 'pre'); fitChips(); } } }, 120);
   });
 
   /* ================= Start ================= */
