@@ -274,6 +274,29 @@
     white-space: nowrap;
     box-shadow: 0 2px 0 rgba(0,0,0,0.06);
   }
+  .chip { position: relative; }
+  .chip-x {
+    position: absolute;
+    top: -7px; right: -7px;
+    width: 24px; height: 24px;
+    padding: 0;
+    border-radius: 50%;
+    border: 2px solid #fff;
+    background: var(--bad);
+    color: #fff;
+    font: bold 15px/1 Arial, sans-serif;
+    display: flex; align-items: center; justify-content: center;
+    opacity: 0;
+    transform: scale(0.6);
+    transition: opacity 0.12s, transform 0.12s;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.25);
+  }
+  .chip:hover .chip-x { opacity: 1; transform: scale(1); }
+  .chip-x:hover:not(:disabled) { background: #a51f1f; border-color: #fff; }
+  .chip.popping { animation: chipPop 0.32s ease-in forwards; pointer-events: none; }
+  @keyframes chipPop { 0% { transform: scale(1); } 35% { transform: scale(1.18); } 100% { transform: scale(0); opacity: 0; } }
+  .chip.back { animation: land 0.4s ease-out; }
+  .veil.shuffling .chip-x { display: none; }
   .chip-fly { position: fixed; left: 0; top: 0; margin: 0; z-index: 30; pointer-events: none; transform-origin: 0 0; }
   .order-hint { color: var(--ink-soft); font-size: 1.05rem; text-align: center; align-self: center; justify-self: center; grid-row: 1 / -1; padding: 40px 10px; }
   .inst {
@@ -909,21 +932,26 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
   /* ================= PICKER VIEW ================= */
   // Progress: order = shuffled names, hist = [{k: instIndex or -1 for absent}]; position = hist.length
   let order = null, hist = [], busy = false;
+  let out = [];        // indices into cfg.s removed for today before the shuffle (most recent last)
   const progressKey = () => 'percPicker:progress:' + encodeCfg(cfg);
   function saveProgress() {
     try {
-      if (order) localStorage.setItem(progressKey(), JSON.stringify({ order, hist, at: Date.now() }));
+      if (order || out.length) localStorage.setItem(progressKey(), JSON.stringify({ order, hist, out, at: Date.now() }));
       else localStorage.removeItem(progressKey());
     } catch (e) { /* ignore */ }
   }
   function loadProgress() {
     try {
       const p = JSON.parse(localStorage.getItem(progressKey()) || 'null');
-      if (p && Array.isArray(p.order) && Array.isArray(p.hist) && p.order.length === cfg.s.length && Date.now() - (p.at || 0) < 12 * 3600 * 1000) {
-        order = p.order; hist = p.hist; return;
+      if (p && Date.now() - (p.at || 0) < 12 * 3600 * 1000) {
+        const o = Array.isArray(p.out) ? p.out.filter(j => Number.isInteger(j) && j >= 0 && j < cfg.s.length) : [];
+        if (Array.isArray(p.order) && Array.isArray(p.hist) && p.order.length === cfg.s.length - o.length) {
+          order = p.order; hist = p.hist; out = o; return;
+        }
+        if (!p.order) { order = null; hist = []; out = o; return; }
       }
     } catch (e) { /* ignore */ }
-    order = null; hist = [];
+    order = null; hist = []; out = [];
   }
   const pos = () => hist.length;
   const finished = () => order && pos() >= order.length;
@@ -963,9 +991,14 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     const veil = document.createElement('div');
     veil.className = 'veil';
     veil.id = 'veil';
-    veil.innerHTML = `<div class="chips" id="chips">${cfg.s.map((n, j) => `<span class="chip" data-j="${j}">${esc(n)}</span>`).join('')}</div>
+    veil.innerHTML = `<div class="chips" id="chips">${cfg.s.map((n, j) => out.includes(j) ? '' :
+      `<span class="chip" data-j="${j}">${esc(n)}<button class="chip-x" tabindex="-1" aria-label="Remove ${esc(n)} for today" title="Remove for today">&times;</button></span>`).join('')}</div>
       <button id="randomize">Randomize!</button>`;
     veil.querySelector('#randomize').addEventListener('click', randomize);
+    veil.querySelector('#chips').addEventListener('click', e => {
+      const x = e.target.closest('.chip-x');
+      if (x) removeChip(x.parentElement);
+    });
     st.appendChild(veil);
     fitStage();
   }
@@ -1108,12 +1141,37 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     if (!busy) renderOrder(order || cfg.s, order ? pos() : -1, order ? '' : 'pre');
     hist.forEach(hh => delete hh.fresh);
 
-    $('undoBtn').disabled = busy || !order || hist.length === 0;
+    $('undoBtn').disabled = busy || (order ? hist.length === 0 : out.length === 0);
     $('absentBtn').disabled = busy || !order || finished();
     $('summaryBtn').disabled = busy || hist.length === 0;
     $('summaryBtn').classList.toggle('ready', !!finished());
     $('restartBtn').disabled = busy || !order;
     updateSoundBtn();
+  }
+
+  // Take a student out of today's list before the shuffle
+  function removeChip(chip) {
+    if (order || busy || chip.classList.contains('popping')) return;
+    const j = +chip.dataset.j;
+    out.push(j);
+    saveProgress();
+    sfx.pop();
+    chip.classList.add('popping');
+    setTimeout(() => {
+      const box = $('chips');
+      flipChips(box, () => chip.remove(), 260);
+      renderPicker(false);
+    }, 300);
+  }
+  function restoreChip() {
+    if (order || busy || !out.length) return;
+    const j = out.pop();
+    saveProgress();
+    sfx.undo();
+    buildStage();
+    renderPicker(false);
+    const c = document.querySelector(`#chips .chip[data-j="${j}"]`);
+    if (c) c.classList.add('back');
   }
 
   const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -1133,10 +1191,12 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
   }
 
   async function randomize() {
-    if (order || busy || !cfg.s.length) return;
+    const present = cfg.s.map((_, j) => j).filter(j => !out.includes(j));
+    if (order || busy || !present.length) return;
     busy = true;
     ctx();
     const veil = $('veil'), chipsBox = $('chips');
+    veil.classList.add('shuffling');
     $('randomize').style.visibility = 'hidden';
     renderOrder(null, -1, 'shuffling');
     $('nowBox').hidden = true;
@@ -1152,7 +1212,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     await wait(250);
 
     // 2. Final order: chips line up in order on stage
-    const idx = shuffle(cfg.s.map((_, j) => j));
+    const idx = shuffle(present);
     const final = idx.map(j => cfg.s[j]);
     const chipByJ = new Map([...chipsBox.children].map(c => [+c.dataset.j, c]));
     flipChips(chipsBox, () => idx.forEach(j => chipsBox.appendChild(chipByJ.get(j))), 420);
@@ -1208,6 +1268,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     sfx.land();
     renderPicker(true);
     $('randomize').style.visibility = '';
+    veil.classList.remove('shuffling');
   }
 
   function assign(k, btn) {
@@ -1234,7 +1295,8 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     renderPicker(true);
   }
   function undo() {
-    if (!order || busy || !hist.length) return;
+    if (!order) { restoreChip(); return; }
+    if (busy || !hist.length) return;
     hist.pop();
     saveProgress();
     sfx.undo();
@@ -1251,7 +1313,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     }
     clearTimeout(restartArmed); restartArmed = null;
     b.textContent = 'Start over';
-    order = null; hist = [];
+    order = null; hist = []; out = [];
     saveProgress();
     $('summary').hidden = true;
     buildStage();
@@ -1274,7 +1336,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
         ${extra > 0 ? `<div class="extra">${extra} not used</div>` : ''}`;
       grid.appendChild(col);
     });
-    const absent = hist.map((h, j) => h.k < 0 ? order[j] : null).filter(Boolean);
+    const absent = out.map(j => cfg.s[j]).concat(hist.map((h, j) => h.k < 0 ? order[j] : null).filter(Boolean));
     const waiting = order.slice(pos());
     let foot = '';
     if (absent.length) foot += '<div><b>Absent:</b> ' + absent.map(esc).join(', ') + '</div>';
@@ -1290,7 +1352,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
       const names = hist.map((h, j) => h.k === k ? order[j] : null).filter(Boolean);
       lines.push(labelOf(row) + ': ' + (names.length ? names.join(', ') : '(none)'));
     });
-    const absent = hist.map((h, j) => h.k < 0 ? order[j] : null).filter(Boolean);
+    const absent = out.map(j => cfg.s[j]).concat(hist.map((h, j) => h.k < 0 ? order[j] : null).filter(Boolean));
     if (absent.length) lines.push('Absent: ' + absent.join(', '));
     const waiting = order.slice(pos());
     if (waiting.length) lines.push('Still to choose: ' + waiting.join(', '));
