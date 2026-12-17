@@ -127,6 +127,13 @@ body.present #stageWrap{background:#000}
 .bopVideo iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
 #bopPlayer{position:fixed;z-index:5;background:#000;overflow:hidden;border-radius:6px}
 #bopPlayer iframe{width:100%;height:100%;border:0;display:block}
+.voteDim{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.stage .spot.vdim{opacity:.28}
+.stage .spot.vlit{transform:translate(-50%,-50%) scale(1.12)}
+.voteBanner{position:absolute;left:50%;top:3%;transform:translateX(-50%);z-index:3;pointer-events:none;white-space:nowrap;font-family:Arial,Helvetica,sans-serif;font-weight:800;font-size:calc(var(--sw)*0.07);color:#fff;background:rgba(11,14,21,.82);border-radius:calc(var(--sw)*0.014);padding:.12em .55em;box-shadow:0 0 calc(var(--sw)*0.02) rgba(0,0,0,.5);animation:votePulse 1.1s ease-in-out infinite}
+.voteBanner .b{color:#4ade80}.voteBanner .f{color:#f87171}
+@keyframes votePulse{0%,100%{transform:translateX(-50%) scale(1)}50%{transform:translateX(-50%) scale(1.09)}}
+.vswatch{display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid rgba(0,0,0,.35);vertical-align:-2px;margin-right:6px}
 .bopCover{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4%;background:radial-gradient(circle at 50% 40%,#2b3550,#0b0e15)}
 .bopCover .big{font-weight:800;font-size:calc(var(--bh)*0.052);letter-spacing:.5px}
 .bopCover .big .b{color:#4ade80}.bopCover .big .f{color:#f87171}
@@ -464,7 +471,7 @@ function actionLabel(act, a, c) {
     songSave: 'Save a song', songCurrent: 'Change the current song', songDel: 'Delete a song', schedAdd: 'Schedule change', schedDel: 'Schedule change', schedF: 'Schedule change',
     wkF: 'Schedule change', wkClass: 'Schedule change', wkAdd: 'Schedule change', wkDel: 'Schedule change', impApply: 'Roster import', nyGo: 'Start a new school year',
     addClassGo: 'Add a class', restoreVersion: 'Restore an old version', clsField: 'Class settings', clsHr: 'Class settings', clsNeighbor: 'Neighbor setting', setNeighbor: 'Neighbor setting', clsLayout: 'Room layout',
-    bopEnabled: 'Bop or Flop setting', bopDefault: 'Bop or Flop setting', bopShowBy: 'Bop or Flop setting', bopShowByAll: 'Bop or Flop setting', songCopyGo: 'Copy a song to other classes', setAuto: 'Schedule setting', setFlip: 'Schedule setting', toggleAuto: 'Schedule setting'
+    bopEnabled: 'Bop or Flop setting', bopDefault: 'Bop or Flop setting', bopShowBy: 'Bop or Flop setting', voteMove: 'Voting order', bopShowByAll: 'Bop or Flop setting', songCopyGo: 'Copy a song to other classes', setAuto: 'Schedule setting', setFlip: 'Schedule setting', toggleAuto: 'Schedule setting'
   };
   if (act === 'stuActive') { const st = c && studentById(c, a.dataset.id); return st ? `${nm(st.id)} ${st.active ? 'marked as left' : 'brought back'}` : 'Roster change'; }
   if (act === 'stuField') return (a.dataset.f === 'preferred' ? 'Preferred name for ' : 'Name change for ') + nm(a.dataset.id);
@@ -911,7 +918,68 @@ function renderStage(c, version, opts = {}) {
 /* ---------------- Bop or Flop ---------------- */
 /* Show the "Suggested by" reveal only when the class has it turned on and the song has a name to show */
 function bopShowsBy(c, song) { return !!(c.bop && c.bop.showBy !== false && song && suggestedByName(c, song)); }
-function bopMaxStep(c) { return bopShowsBy(c, currentSong(c)) ? 2 : 1; }
+function bopRevealSteps(c) { return bopShowsBy(c, currentSong(c)) ? 2 : 1; }
+function bopMaxStep(c) { return bopRevealSteps(c) + voteStripes(c).length; }
+
+/* ---- voting stripes ----
+   After the song is revealed, each clicker press lights up one rug stripe (one
+   color band) so that stripe can vote, with chairs counting with the stripe in
+   front of them. The order is set once per room. */
+const roomKey = L => String(L.id).replace(/-chairs$/, '');
+function colorName(col) {
+  const m = String(col || '').trim().match(/^#?([0-9a-f]{6})$/i);
+  if (!m) return String(col || 'Stripe');
+  const n = parseInt(m[1], 16), r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  if (d < .08) return l > .8 ? 'White' : l < .2 ? 'Black' : 'Gray';
+  let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h = (h * 60 + 360) % 360;
+  const dark = l < .35 ? 'Dark ' : l > .7 ? 'Light ' : '';
+  const name = h < 15 || h >= 340 ? 'red' : h < 40 ? 'orange' : h < 65 ? 'yellow' : h < 165 ? 'green' : h < 195 ? 'teal' : h < 250 ? 'blue' : h < 290 ? 'purple' : 'pink';
+  return dark ? dark + name : name[0].toUpperCase() + name.slice(1);
+}
+function roomStripes(L) {   // every stripe in the room: [{band, color, name}] in the saved voting order
+  const rug = L.spots.filter(s => !s.chair && s.band != null);
+  const bands = [...new Set(rug.map(s => s.band))].sort((a, b) => a - b);
+  const info = bands.map(b => {
+    const cols = {}; rug.filter(s => s.band === b).forEach(s => cols[s.color] = (cols[s.color] || 0) + 1);
+    const color = Object.entries(cols).sort((x, y) => y[1] - x[1])[0][0];
+    return {band: b, color, name: colorName(color)};
+  });
+  const saved = (DATA.settings.voteOrder || {})[roomKey(L)] || [];
+  const rank = b => { const i = saved.indexOf(b); return i < 0 ? 1000 + b : i; };
+  return info.sort((x, y) => rank(x.band) - rank(y.band));
+}
+function voteStripes(c) {   // stripes with someone sitting in them right now, in voting order, with their spots
+  const L = layoutOf(c); if (!L) return [];
+  const F = layoutFloor(L); if (!F) return [];
+  const rug = L.spots.filter(s => !s.chair && s.band != null);
+  const maxB = Math.max(...rug.map(s => s.band)), minB = Math.min(...rug.map(s => s.band));
+  const v = shownVersion(c), assign = v ? v.assign : {};
+  const bandOf = id => { const g = spotGeo(c, id); if (!g) return null; if (!g.chair) return g.band; const p = F[id]; return p ? Math.max(minB, Math.min(maxB, Math.round(p.x))) : null; };
+  const seated = activeSpots(c).filter(s => assign[s.id] && studentById(c, assign[s.id]));
+  return roomStripes(L).map(st => Object.assign({}, st, {spots: seated.filter(s => bandOf(s.id) === st.band).map(s => s.id)})).filter(st => st.spots.length);
+}
+function voteOverlay(c, stage, stripe) {
+  const L = layoutOf(c), rug = L.spots.filter(s => !s.chair && s.band != null);
+  const maxR = Math.max(...rug.map(s => s.row)), minR = Math.min(...rug.map(s => s.row));
+  const toPic = fitPerspective(rug.map(s => [s.band, s.row]), rug.map(s => [s.x, s.y]));
+  const b = stripe.band, pad = .5;
+  const quad = [[b - pad, minR - pad], [b + pad, minR - pad], [b + pad, maxR + pad], [b - pad, maxR + pad]].map(([u, v]) => toPic(u, v).map(n => n.toFixed(2)).join(',')).join(' ');
+  const ar = L.aspect[0] / L.aspect[1];
+  const chairs = stripe.spots.map(id => spotGeo(c, id)).filter(g => g && g.chair).map(g => {
+    const w = Math.max(g.w || 8, 6) * 1.5, h = w * ar * 1.3;
+    return `<rect x="${(g.x - w / 2).toFixed(2)}" y="${(g.y - h * .55).toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" rx="1.2" fill="#000"/>`;
+  }).join('');
+  const mid = 'vm' + Math.random().toString(36).slice(2, 8);
+  const ov = document.createElement('div');
+  ov.innerHTML = `<svg class="voteDim" viewBox="0 0 100 100" preserveAspectRatio="none"><defs><mask id="${mid}"><rect width="100" height="100" fill="#fff"/><polygon points="${quad}" fill="#000"/>${chairs}</mask></defs><rect width="100" height="100" fill="rgba(8,10,16,.68)" mask="url(#${mid})"/></svg>`;
+  stage.insertBefore(ov.firstChild, stage.firstChild.nextSibling);
+  const lit = new Set(stripe.spots);
+  stage.querySelectorAll('.spot').forEach(e => e.classList.add(lit.has(e.dataset.spot) ? 'vlit' : 'vdim'));
+  const ban = document.createElement('div'); ban.className = 'voteBanner';
+  ban.innerHTML = '<span class="b">Bop</span> or <span class="f">Flop</span>?';
+  stage.appendChild(ban);
+}
 function currentSong(c) { if (!c.bop) return null; return c.bop.songs.find(s => s.id === c.bop.currentSongId) || null; }
 function ytInfo(url) {
   if (!url) return null;
@@ -941,6 +1009,8 @@ function renderBop(c, version, availW, availH) {
   box.appendChild(st);
   const song = currentSong(c);
   const step = UI.bopStep;
+  const reveal = bopRevealSteps(c), stripes = song ? voteStripes(c) : [];
+  if (song && step > reveal && stripes[step - reveal - 1]) voteOverlay(c, st, stripes[step - reveal - 1]);
   const yt = song ? ytInfo(song.youtube) : null;
   const panel = document.createElement('div');
   panel.className = 'bopPanel';
@@ -963,7 +1033,7 @@ function renderBop(c, version, availW, availH) {
       <div class="row"><span class="k">Genre:</span><span class="v ${showInfo ? '' : 'hid'}">${v('genre')}</span></div>
     </div>
     ${bopShowsBy(c, song) ? `<div class="bopCard bopBy"><div class="k">Suggested by:</div><div class="v ${step >= 2 ? '' : 'hid'}">${step >= 2 ? esc(suggestedByName(c, song)) : hid}</div></div>` : ''}
-    <div class="bopStep">${song ? (bopShowsBy(c, song) ? ['Next: play video and show song info', 'Next: reveal who suggested it', 'Next: go to the next class'] : ['Next: play video and show song info', 'Next: go to the next class'])[Math.min(step, bopMaxStep(c))] : 'Add a song in Edit, Bop or Flop'}</div>`;
+    <div class="bopStep">${song ? ['Next: play video and show song info'].concat(bopShowsBy(c, song) ? ['Next: reveal who suggested it'] : [], stripes.map(x => `Next: ${x.name} stripe votes`), ['Next: go to the next class'])[Math.min(step, reveal + stripes.length)] : 'Add a song in Edit, Bop or Flop'}</div>`;
   box.appendChild(panel);
   return box;
 }
@@ -971,12 +1041,21 @@ function renderBop(c, version, availW, availH) {
    One YouTube player that sits on top of the chart instead of inside it, so
    redrawing (reveals, full screen, resizing) never restarts the video. It loads
    paused while the class is still guessing, so pressing next starts it faster. */
-const PLAYER = {key: null, el: null, frame: null, ready: false, state: -1, played: false, start: 0, fallback: null, listenTimer: null};
+const PLAYER = {key: null, el: null, frame: null, ready: false, state: -1, played: false, start: 0, fallback: null, listenTimer: null, warm: ''};
+/* Warm-up: YouTube only starts buffering once a video plays, so while the class
+   still sees ??? the hidden player plays muted for a moment, pauses, and rewinds.
+   Pressing next then starts from a full buffer. */
+function warmPlayer() {
+  if (!PLAYER.frame || !PLAYER.ready || PLAYER.played || PLAYER.warm) return;
+  PLAYER.warm = 'warming';
+  ytCmd('mute'); ytCmd('playVideo');
+  setTimeout(() => { if (PLAYER.warm === 'warming' && !PLAYER.played) { ytCmd('pauseVideo'); ytCmd('seekTo', [PLAYER.start, true]); PLAYER.warm = 'done'; } }, 8000);
+}
 function ytCmd(func, args = []) { try { PLAYER.frame.contentWindow.postMessage(JSON.stringify({event: 'command', func, args, id: 1, channel: 'widget'}), '*'); } catch (e) {} }
 function killPlayer() {
   if (PLAYER.el) PLAYER.el.remove();
   clearTimeout(PLAYER.fallback); clearInterval(PLAYER.listenTimer);
-  Object.assign(PLAYER, {key: null, el: null, frame: null, ready: false, state: -1, played: false});
+  Object.assign(PLAYER, {key: null, el: null, frame: null, ready: false, state: -1, played: false, warm: ''});
 }
 function makePlayer(key, yt, autoplay) {
   killPlayer();
@@ -986,7 +1065,7 @@ function makePlayer(key, yt, autoplay) {
   f.src = `https://www.youtube.com/embed/${yt.id}?enablejsapi=1&origin=${encodeURIComponent(location.origin)}&rel=0&modestbranding=1&playsinline=1${yt.start ? '&start=' + yt.start : ''}${autoplay ? '&autoplay=1' : ''}`;
   el.style.visibility = 'hidden';
   el.appendChild(f); document.body.appendChild(el);
-  Object.assign(PLAYER, {key, el, frame: f, ready: false, state: -1, played: !!autoplay, start: yt.start || 0});
+  Object.assign(PLAYER, {key, el, frame: f, ready: false, state: -1, played: !!autoplay, start: yt.start || 0, warm: autoplay ? 'done' : ''});
   f.addEventListener('load', () => {
     let n = 0; clearInterval(PLAYER.listenTimer);
     PLAYER.listenTimer = setInterval(() => {
@@ -999,11 +1078,16 @@ window.addEventListener('message', (e) => {
   if (!PLAYER.frame || e.source !== PLAYER.frame.contentWindow) return;
   let d; try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch (x) { return; }
   if (!d || !d.event) return;
-  if (d.event === 'onReady' || d.event === 'initialDelivery' || d.event === 'infoDelivery') PLAYER.ready = true;
+  if ((d.event === 'onReady' || d.event === 'initialDelivery' || d.event === 'infoDelivery') && !PLAYER.ready) { PLAYER.ready = true; if (UI.bopStep === 0) warmPlayer(); }
   let st = null;
   if (d.event === 'onStateChange' && typeof d.info === 'number') st = d.info;
   if (d.event === 'infoDelivery' && d.info && typeof d.info.playerState === 'number') st = d.info.playerState;
-  if (st !== null) { PLAYER.state = st; if (st === 1 || st === 3) clearTimeout(PLAYER.fallback); }
+  if (st !== null) {
+    PLAYER.state = st; if (st === 1 || st === 3) clearTimeout(PLAYER.fallback);
+    if (st === 1 && PLAYER.warm === 'warming' && !PLAYER.played) {   // it started: stop here, rewind, keep the buffer
+      ytCmd('pauseVideo'); ytCmd('seekTo', [PLAYER.start, true]); PLAYER.warm = 'done';
+    }
+  }
 });
 function syncPlayer() {
   const ph = document.querySelector('#stageWrap .bopVideo');
@@ -1015,7 +1099,9 @@ function syncPlayer() {
   Object.assign(PLAYER.el.style, {left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', visibility: UI.bopStep >= 1 ? 'visible' : 'hidden'});
   if (UI.bopStep >= 1 && !PLAYER.played) {
     if (!PLAYER.ready) { makePlayer(key, yt, true); syncPlayer(); return; }   // preloading didn't connect: load it the plain way
-    PLAYER.played = true; ytCmd('playVideo');
+    PLAYER.played = true;
+    if (PLAYER.warm === 'warming') ytCmd('seekTo', [PLAYER.start, true]);
+    PLAYER.warm = 'done'; ytCmd('unMute'); ytCmd('playVideo');
     clearTimeout(PLAYER.fallback);
     PLAYER.fallback = setTimeout(() => {   // the player ignored the play command: load it the plain way
       if (PLAYER.key === key && PLAYER.state !== 1 && PLAYER.state !== 3 && UI.bopStep >= 1) { makePlayer(key, yt, true); syncPlayer(); }
@@ -1023,7 +1109,7 @@ function syncPlayer() {
   } else if (UI.bopStep === 0 && PLAYER.played) {
     PLAYER.played = false; clearTimeout(PLAYER.fallback);
     ytCmd('pauseVideo'); ytCmd('seekTo', [PLAYER.start, true]);
-  }
+  } else if (UI.bopStep === 0 && PLAYER.ready && !PLAYER.warm) warmPlayer();
 }
 
 /* ---- fill song details from a YouTube link ----
@@ -1898,6 +1984,14 @@ function fillHistoryThumbs(c) {
   }
 }
 
+function voteOrderHTML(c) {
+  const L = layoutOf(c); if (!L || !layoutFloor(L)) return '';
+  const st = roomStripes(L); if (st.length < 2) return '';
+  const rooms = DATA.classes.filter(x => layoutOf(x) && roomKey(layoutOf(x)) === roomKey(L)).length;
+  return `<h3 style="margin-top:14px">Voting order</h3><p class="note">The order stripes light up for voting. Shared by all ${rooms} classes in this room. Chairs vote with the stripe in front of them.</p>
+    ${st.map((x, i) => `<div class="row" style="margin:3px 0;align-items:center"><span class="small muted" style="width:16px">${i + 1}.</span><span class="vswatch" style="background:${esc(x.color)}"></span><span style="flex:1">${esc(x.name)}</span>
+      <button class="btn sm" data-act="voteMove" data-b="${x.band}" data-d="-1" ${i ? '' : 'disabled'}>&#9650;</button><button class="btn sm" data-act="voteMove" data-b="${x.band}" data-d="1" ${i < st.length - 1 ? '' : 'disabled'}>&#9660;</button></div>`).join('')}`;
+}
 function songCopyDialog(c, songId) {
   const song = c.bop.songs.find(s => s.id === songId); if (!song) return;
   const others = DATA.classes.filter(x => x !== c && x.bop && x.bop.enabled);
@@ -1931,7 +2025,8 @@ function drBop(c) {
     <label class="row" style="margin-top:6px"><input type="checkbox" data-act="bopDefault" ${c.bop.defaultView === 'bop' ? 'checked' : ''}> Open in Bop or Flop view by default</label>
     <label class="row" style="margin-top:6px"><input type="checkbox" data-act="bopShowBy" ${c.bop.showBy !== false ? 'checked' : ''}> Show "Suggested by"</label>
     ${DATA.classes.filter(x => x !== c && x.bop && x.bop.enabled).length ? `<div class="row" style="margin-top:4px"><button class="btn sm" data-act="bopShowByAll">${c.bop.showBy !== false ? 'Show' : 'Hide'} "Suggested by" in all Bop or Flop classes</button></div>` : ''}
-    <p class="note">In Bop or Flop view the clicker steps through: play the video and show the song info, then ${c.bop.showBy !== false ? 'reveal who suggested it, then ' : ''}the next class. Back steps backward.${c.bop.showBy !== false ? ' A song with no one listed skips the reveal.' : ''}</p></div>
+    ${voteOrderHTML(c)}
+    <p class="note">In Bop or Flop view the clicker steps through: play the video and show the song info, then ${c.bop.showBy !== false ? 'reveal who suggested it, then ' : ''}each stripe's vote, then the next class. Back steps backward.${c.bop.showBy !== false ? ' A song with no one listed skips the reveal.' : ''}</p></div>
     <div class="dsec"><h3>${e ? 'Edit song' : 'Add the next song'}</h3>
       <div class="field"><label>YouTube link</label><div class="row" style="flex-wrap:nowrap"><input class="inp" id="sgYt" data-act="sgYtChange" style="flex:1" value="${esc(f.youtube)}" placeholder="https://www.youtube.com/watch?v=..."><button class="btn sm" data-act="sgFill">Fill from link</button></div></div>
       <div id="sgLookup" class="hidden"></div>
@@ -2775,6 +2870,13 @@ document.addEventListener('click', async (e) => {
       UI.songEdit = null; UI.bopStep = 0; save(); renderDrawer(); renderStageArea(); break;
     }
     case 'songEdit': UI.songEdit = a.dataset.id || null; renderDrawer(); break;
+    case 'voteMove': {
+      const L = layoutOf(c), order = roomStripes(L).map(x => x.band), b = Number(a.dataset.b), i = order.indexOf(b), j = i + Number(a.dataset.d);
+      if (i < 0 || j < 0 || j >= order.length) return;
+      [order[i], order[j]] = [order[j], order[i]];
+      DATA.settings.voteOrder = Object.assign({}, DATA.settings.voteOrder || {}, {[roomKey(L)]: order});
+      save(); renderDrawer(); renderStageArea(); break;
+    }
     case 'bopShowByAll': {
       const on = c.bop.showBy !== false;
       for (const x of DATA.classes) if (x.bop && x.bop.enabled) x.bop.showBy = on;
