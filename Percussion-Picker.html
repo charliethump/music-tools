@@ -102,11 +102,16 @@
   .warn { color: #a5600a; }
 
   .inst-rows { display: flex; flex-direction: column; gap: 8px; }
+  .inst-item { display: grid; grid-template-columns: 1fr 32px; gap: 10px; align-items: center; }
+  .inst-item.dragging { position: relative; z-index: 3; }
+  .inst-item.dragging .inst-row { box-shadow: 0 12px 28px rgba(0,0,0,0.2); border-color: var(--accent); transform: scale(1.015); }
+  .inst-item.dragging .rm { opacity: 0; }
   .inst-row {
     display: grid;
-    grid-template-columns: 22px 54px 40px 170px 1fr auto auto;
+    grid-template-columns: 22px 54px 40px 170px 1fr 160px;
     align-items: center;
     background: #fff;
+    transition: box-shadow 0.15s, transform 0.15s;
     gap: 10px;
     padding: 6px 8px;
     border: 1px solid var(--line);
@@ -122,9 +127,17 @@
   }
   .grip:hover { background: #eef0f3; color: var(--ink-soft); }
   .grip svg { pointer-events: none; }
-  .inst-row.dragging { box-shadow: 0 8px 22px rgba(0,0,0,0.18); border-color: var(--accent); position: relative; z-index: 2; }
+  .rm {
+    width: 32px; height: 32px; padding: 0;
+    border-radius: 50%;
+    border: 1px solid #f1c4c4;
+    background: #fdecec;
+    color: var(--bad);
+    font-size: 1.25rem; line-height: 1; font-weight: bold;
+  }
+  .rm:hover:not(:disabled) { background: var(--bad); border-color: var(--bad); color: #fff; }
   .inst-rows.is-dragging, .inst-rows.is-dragging * { cursor: grabbing !important; user-select: none; }
-  .count { display: flex; align-items: center; gap: 4px; }
+  .count { display: flex; align-items: center; justify-content: center; gap: 4px; }
   .count input { width: 56px; text-align: center; }
   .add-row { display: flex; gap: 8px; margin-top: 12px; align-items: center; }
   .coverage {
@@ -137,7 +150,7 @@
   .coverage.ok { background: #e7f5ea; color: var(--good); }
   .coverage.short { background: #fbe7e7; color: var(--bad); }
   .coverage.empty { background: #eef0f3; color: var(--ink-soft); }
-  .col-head { display: grid; grid-template-columns: 22px 54px 40px 170px 1fr auto auto; gap: 10px; padding: 0 8px 4px; font-size: 0.78rem; color: var(--ink-soft); font-weight: bold; }
+  .col-head { display: grid; grid-template-columns: 22px 54px 40px 170px 1fr 160px; gap: 10px; padding: 0 9px 4px; font-size: 0.78rem; color: var(--ink-soft); font-weight: bold; }
 
   /* ---------- Picker view (student-facing) ---------- */
   #picker { height: 100%; display: flex; flex-direction: column; }
@@ -369,7 +382,7 @@
 
   @media (max-width: 820px) {
     .setup-main { grid-template-columns: 1fr; }
-    .inst-row, .col-head { grid-template-columns: 22px 44px 32px 1fr 1fr auto auto; }
+    .inst-row, .col-head { grid-template-columns: 22px 44px 32px 1fr 1fr 150px; }
   }
 </style>
 </head>
@@ -403,7 +416,7 @@
 
     <div class="card">
       <h2>Instruments</h2>
-      <div class="col-head"><span></span><span>Picture</span><span>Symbol</span><span>Instrument</span><span>Name on screen</span><span>How many</span><span></span></div>
+      <div class="inst-item"><div class="col-head"><span></span><span>Picture</span><span>Symbol</span><span>Instrument</span><span>Name on screen</span><span style="text-align:center">Number of instruments</span></div><span></span></div>
       <div class="inst-rows" id="instRows"></div>
       <div class="add-row">
         <select id="addSelect" aria-label="Instrument to add"></select>
@@ -426,6 +439,7 @@
       <button id="soundBtn" title="Sound on/off">Sound: on</button>
       <button id="restartBtn" title="Clear picks and shuffle again">Start over</button>
       <button id="editBtn">Setup</button>
+      <button id="fsBtn" class="icon" title="Fullscreen (F)" aria-label="Fullscreen"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path class="fs-in" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="fs-out" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" style="display:none"/></svg></button>
     </div>
   </header>
   <div class="pick-main">
@@ -759,36 +773,62 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
   });
 
   /* ----- Drag to reorder ----- */
+  // The row follows the pointer; the others slide out of the way
   function startDrag(e, el) {
     if (e.button !== undefined && e.button !== 0) return;
     e.preventDefault();
     if (typingTimer) commit();
     const box = $('instRows');
+    const items = [...box.children];
+    const from = items.indexOf(el);
+    const gap = parseFloat(getComputedStyle(box).rowGap) || 8;
+    const rects = items.map(it => it.getBoundingClientRect());
+    const centers = rects.map(r => r.top + r.height / 2);
+    const slot = rects[from].height + gap;
+    const minDy = rects[0].top - rects[from].top - 12;
+    const maxDy = rects[rects.length - 1].bottom - rects[from].bottom + 12;
+    const startY = e.clientY;
+    let to = from, dy = 0, done = false;
     el.classList.add('dragging');
     box.classList.add('is-dragging');
+    items.forEach(it => { if (it !== el) it.style.transition = 'transform 0.2s cubic-bezier(.2,.8,.2,1)'; });
     const move = ev => {
-      const y = ev.clientY;
-      const rows = [...box.children].filter(r => r !== el);
-      let before = null;
-      for (const r of rows) {
-        const b = r.getBoundingClientRect();
-        if (y < b.top + b.height / 2) { before = r; break; }
+      dy = Math.max(minDy, Math.min(maxDy, ev.clientY - startY));
+      el.style.transform = `translateY(${dy}px)`;
+      const c = centers[from] + dy;
+      let t = from;
+      for (let j = from + 1; j < items.length; j++) if (c > centers[j]) t = j;
+      for (let j = from - 1; j >= 0; j--) if (c < centers[j]) t = j;
+      if (t !== to) {
+        to = t;
+        items.forEach((it, j) => {
+          if (it === el) return;
+          let s = 0;
+          if (from < j && j <= to) s = -slot;
+          else if (to <= j && j < from) s = slot;
+          it.style.transform = s ? `translateY(${s}px)` : '';
+        });
       }
-      if (before) { if (el.nextElementSibling !== before) box.insertBefore(el, before); }
-      else if (box.lastElementChild !== el) box.appendChild(el);
     };
     const end = () => {
+      if (done) return;
+      done = true;
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);
-      el.classList.remove('dragging');
-      box.classList.remove('is-dragging');
-      const newOrder = [...box.children].map(r => cfg.i[+r.dataset.i]);
-      const changed = newOrder.some((r, j) => r !== cfg.i[j]);
-      cfg.i = newOrder;
-      renderRows();
-      syncFromSetup();
-      if (changed) commit();
+      // Settle into the new slot, then commit the order
+      el.style.transition = 'transform 0.18s cubic-bezier(.2,.8,.2,1)';
+      el.style.transform = `translateY(${(to - from) * slot}px)`;
+      setTimeout(() => {
+        box.classList.remove('is-dragging');
+        if (to !== from) {
+          const moved = cfg.i.splice(from, 1)[0];
+          cfg.i.splice(to, 0, moved);
+        }
+        renderRows();
+        syncFromSetup();
+        if (to !== from) commit();
+      }, 190);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', end);
@@ -801,12 +841,12 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     cfg.i.forEach((row, idx) => {
       const lib = LIB_BY_ID[row[0]];
       const el = document.createElement('div');
-      el.className = 'inst-row';
+      el.className = 'inst-item';
       el.dataset.i = idx;
       const used = new Set(cfg.i.map(r => r[0]));
       const opts = LIB.filter(x => x.id === row[0] || !used.has(x.id))
         .map(x => `<option value="${x.id}"${x.id === row[0] ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
-      el.innerHTML = `
+      el.innerHTML = `<div class="inst-row">
         <div class="grip" title="Drag to reorder" aria-hidden="true"><svg width="12" height="20" viewBox="0 0 12 20" fill="currentColor"><circle cx="3" cy="4" r="1.8"/><circle cx="9" cy="4" r="1.8"/><circle cx="3" cy="10" r="1.8"/><circle cx="9" cy="10" r="1.8"/><circle cx="3" cy="16" r="1.8"/><circle cx="9" cy="16" r="1.8"/></svg></div>
         <img class="pic" src="${lib.img}" alt="">
         <img class="sym" src="${lib.sym}" alt="">
@@ -814,10 +854,10 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
         <input type="text" class="lbl" placeholder="${esc(lib.name)}" value="${esc(row[2] || '')}" aria-label="Name on screen">
         <div class="count">
           <button class="icon minus" tabindex="-1" aria-label="One fewer">&minus;</button>
-          <input type="number" class="num" min="0" max="40" value="${row[1]}" aria-label="How many">
+          <input type="number" class="num" min="0" max="40" value="${row[1]}" aria-label="Number of instruments">
           <button class="icon plus" tabindex="-1" aria-label="One more">+</button>
-        </div>
-        <button class="icon rm" tabindex="-1" aria-label="Remove instrument" title="Remove">&times;</button>`;
+        </div></div>
+        <button class="rm" tabindex="-1" aria-label="Remove instrument" title="Remove instrument">&times;</button>`;
       el.querySelector('.grip').addEventListener('pointerdown', e => startDrag(e, el));
       el.querySelector('select').addEventListener('change', e => { if (typingTimer) commit(); row[0] = e.target.value; renderRows(); syncFromSetup(); commit(); });
       el.querySelector('.lbl').addEventListener('input', e => {
@@ -1272,6 +1312,25 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
   });
   $('editBtn').addEventListener('click', openSetup);
 
+  /* ----- Fullscreen ----- */
+  const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+  function toggleFullscreen() {
+    const d = document.documentElement;
+    try {
+      if (fsEl()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      else (d.requestFullscreen || d.webkitRequestFullscreen).call(d);
+    } catch (e) { /* ignore */ }
+  }
+  function updateFsBtn() {
+    const on = !!fsEl();
+    $('fsBtn').querySelector('.fs-in').style.display = on ? 'none' : '';
+    $('fsBtn').querySelector('.fs-out').style.display = on ? '' : 'none';
+    $('fsBtn').title = on ? 'Exit fullscreen (F)' : 'Fullscreen (F)';
+  }
+  $('fsBtn').addEventListener('click', toggleFullscreen);
+  document.addEventListener('fullscreenchange', updateFsBtn);
+  document.addEventListener('webkitfullscreenchange', updateFsBtn);
+
   document.addEventListener('keydown', e => {
     if ($('picker').hidden) return;
     if (e.target.matches && e.target.matches('input, textarea, select')) return;
@@ -1281,6 +1340,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
       }
       return;
     }
+    if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); toggleFullscreen(); return; }
     // Number keys: give the current student instrument 1-9
     if (/^[1-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const k = parseInt(e.key, 10) - 1;
