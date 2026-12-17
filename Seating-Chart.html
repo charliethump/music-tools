@@ -464,7 +464,7 @@ function actionLabel(act, a, c) {
     songSave: 'Save a song', songCurrent: 'Change the current song', songDel: 'Delete a song', schedAdd: 'Schedule change', schedDel: 'Schedule change', schedF: 'Schedule change',
     wkF: 'Schedule change', wkClass: 'Schedule change', wkAdd: 'Schedule change', wkDel: 'Schedule change', impApply: 'Roster import', nyGo: 'Start a new school year',
     addClassGo: 'Add a class', restoreVersion: 'Restore an old version', clsField: 'Class settings', clsHr: 'Class settings', clsNeighbor: 'Neighbor setting', setNeighbor: 'Neighbor setting', clsLayout: 'Room layout',
-    bopEnabled: 'Bop or Flop setting', bopDefault: 'Bop or Flop setting', setAuto: 'Schedule setting', setFlip: 'Schedule setting', toggleAuto: 'Schedule setting'
+    bopEnabled: 'Bop or Flop setting', bopDefault: 'Bop or Flop setting', bopShowBy: 'Bop or Flop setting', bopShowByAll: 'Bop or Flop setting', songCopyGo: 'Copy a song to other classes', setAuto: 'Schedule setting', setFlip: 'Schedule setting', toggleAuto: 'Schedule setting'
   };
   if (act === 'stuActive') { const st = c && studentById(c, a.dataset.id); return st ? `${nm(st.id)} ${st.active ? 'marked as left' : 'brought back'}` : 'Roster change'; }
   if (act === 'stuField') return (a.dataset.f === 'preferred' ? 'Preferred name for ' : 'Name change for ') + nm(a.dataset.id);
@@ -909,6 +909,9 @@ function renderStage(c, version, opts = {}) {
 }
 
 /* ---------------- Bop or Flop ---------------- */
+/* Show the "Suggested by" reveal only when the class has it turned on and the song has a name to show */
+function bopShowsBy(c, song) { return !!(c.bop && c.bop.showBy !== false && song && suggestedByName(c, song)); }
+function bopMaxStep(c) { return bopShowsBy(c, currentSong(c)) ? 2 : 1; }
 function currentSong(c) { if (!c.bop) return null; return c.bop.songs.find(s => s.id === c.bop.currentSongId) || null; }
 function ytInfo(url) {
   if (!url) return null;
@@ -959,8 +962,8 @@ function renderBop(c, version, availW, availH) {
       <div class="row"><span class="k">Country:</span><span class="v ${showInfo ? '' : 'hid'}">${v('country')}</span></div>
       <div class="row"><span class="k">Genre:</span><span class="v ${showInfo ? '' : 'hid'}">${v('genre')}</span></div>
     </div>
-    <div class="bopCard bopBy"><div class="k">Suggested by:</div><div class="v ${step >= 2 ? '' : 'hid'}">${step >= 2 ? esc(suggestedByName(c, song)) : hid}</div></div>
-    <div class="bopStep">${song ? ['Next: play video and show song info', 'Next: reveal who suggested it', 'Next: go to the next class'][Math.min(step, 2)] : 'Add a song in Edit, Bop or Flop'}</div>`;
+    ${bopShowsBy(c, song) ? `<div class="bopCard bopBy"><div class="k">Suggested by:</div><div class="v ${step >= 2 ? '' : 'hid'}">${step >= 2 ? esc(suggestedByName(c, song)) : hid}</div></div>` : ''}
+    <div class="bopStep">${song ? (bopShowsBy(c, song) ? ['Next: play video and show song info', 'Next: reveal who suggested it', 'Next: go to the next class'] : ['Next: play video and show song info', 'Next: go to the next class'])[Math.min(step, bopMaxStep(c))] : 'Add a song in Edit, Bop or Flop'}</div>`;
   box.appendChild(panel);
   return box;
 }
@@ -1895,6 +1898,25 @@ function fillHistoryThumbs(c) {
   }
 }
 
+function songCopyDialog(c, songId) {
+  const song = c.bop.songs.find(s => s.id === songId); if (!song) return;
+  const others = DATA.classes.filter(x => x !== c && x.bop && x.bop.enabled);
+  const off = DATA.classes.filter(x => x !== c && !(x.bop && x.bop.enabled)).length;
+  const byName = suggestedByName(c, song);
+  const bySchool = {};
+  for (const x of others) (bySchool[x.school || 'Other'] = bySchool[x.school || 'Other'] || []).push(x);
+  const list = Object.entries(bySchool).map(([sch, xs]) => `<div class="small muted" style="margin-top:8px"><b>${esc(sch)}</b></div>` +
+    xs.map(x => { const has = x.bop.songs.some(g => (song.youtube && g.youtube === song.youtube) || (!song.youtube && g.song === song.song && g.artist === song.artist));
+      return `<label class="row" style="margin:3px 0"><input type="checkbox" data-copyto="${x.id}"> ${esc(x.title)}${has ? ' <span class="small muted">(already has this song)</span>' : ''}</label>`; }).join('')).join('');
+  openModal('Copy song to other classes', `
+    <p class="note">"${esc(song.song || 'Untitled')}"${song.artist ? ' by ' + esc(song.artist) : ''}</p>
+    ${others.length ? `<div class="row" style="gap:8px"><button class="btn sm" data-act="cpAll">Select all</button><button class="btn sm" data-act="cpNone">Select none</button></div>${list}` : '<div class="msg info">No other classes have Bop or Flop turned on. Turn it on in that class (Edit, Bop or Flop) first.</div>'}
+    <hr style="margin:12px 0;border:0;border-top:1px solid var(--line, #ddd)">
+    <label class="row"><input type="checkbox" id="cpCurrent" checked> Make it the current song in those classes</label>
+    ${byName ? `<label class="row" style="margin-top:6px"><input type="checkbox" id="cpBy"> Also copy who suggested it (shows as "${esc(song.suggestedBy.kind === 'student' ? byName + ' (' + c.title.replace(/^Grade \S+\s*[–-]\s*/, '') + ')' : byName)}")</label>` : ''}
+    ${off ? `<p class="note" style="margin-top:8px">Classes without Bop or Flop turned on are not listed.</p>` : ''}`,
+    `<button class="btn" data-act="closeModal">Cancel</button>${others.length ? `<button class="btn primary" data-act="songCopyGo" data-id="${song.id}">Copy</button>` : ''}`);
+}
 function drBop(c) {
   if (!c.bop) c.bop = {enabled: false, defaultView: 'bop', songs: []};
   const names = displayNames(c);
@@ -1903,11 +1925,13 @@ function drBop(c) {
   const f = e || {};
   const sb = f.suggestedBy || {};
   const list = c.bop.songs.slice().reverse().map(s => `<tr><td class="small">${fmtDate(s.date)}</td><td><b>${esc(s.song)}</b><div class="small muted">${esc(s.artist)}${s.youtube ? '' : ' &middot; no video'}</div></td><td class="small">${esc(suggestedByName(c, s))}</td>
-     <td style="white-space:nowrap">${cur === s ? '<span class="pill now">Current</span>' : `<button class="btn sm" data-act="songCurrent" data-id="${s.id}">Use</button>`} <button class="btn sm" data-act="songEdit" data-id="${s.id}">Edit</button> <button class="btn sm danger" data-act="songDel" data-id="${s.id}">&times;</button></td></tr>`).join('');
+     <td style="white-space:nowrap">${cur === s ? '<span class="pill now">Current</span>' : `<button class="btn sm" data-act="songCurrent" data-id="${s.id}">Use</button>`} <button class="btn sm" data-act="songEdit" data-id="${s.id}">Edit</button> <button class="btn sm" data-act="songCopy" data-id="${s.id}">Copy to...</button> <button class="btn sm danger" data-act="songDel" data-id="${s.id}">&times;</button></td></tr>`).join('');
   return `<div class="dsec"><h3>Bop or Flop</h3>
     <label class="row"><input type="checkbox" data-act="bopEnabled" ${c.bop.enabled ? 'checked' : ''}> Use Bop or Flop with this class</label>
     <label class="row" style="margin-top:6px"><input type="checkbox" data-act="bopDefault" ${c.bop.defaultView === 'bop' ? 'checked' : ''}> Open in Bop or Flop view by default</label>
-    <p class="note">In Bop or Flop view the clicker steps through: play the video and show the song info, then reveal who suggested it, then the next class. Back steps backward.</p></div>
+    <label class="row" style="margin-top:6px"><input type="checkbox" data-act="bopShowBy" ${c.bop.showBy !== false ? 'checked' : ''}> Show "Suggested by"</label>
+    ${DATA.classes.filter(x => x !== c && x.bop && x.bop.enabled).length ? `<div class="row" style="margin-top:4px"><button class="btn sm" data-act="bopShowByAll">${c.bop.showBy !== false ? 'Show' : 'Hide'} "Suggested by" in all Bop or Flop classes</button></div>` : ''}
+    <p class="note">In Bop or Flop view the clicker steps through: play the video and show the song info, then ${c.bop.showBy !== false ? 'reveal who suggested it, then ' : ''}the next class. Back steps backward.${c.bop.showBy !== false ? ' A song with no one listed skips the reveal.' : ''}</p></div>
     <div class="dsec"><h3>${e ? 'Edit song' : 'Add the next song'}</h3>
       <div class="field"><label>YouTube link</label><div class="row" style="flex-wrap:nowrap"><input class="inp" id="sgYt" data-act="sgYtChange" style="flex:1" value="${esc(f.youtube)}" placeholder="https://www.youtube.com/watch?v=..."><button class="btn sm" data-act="sgFill">Fill from link</button></div></div>
       <div id="sgLookup" class="hidden"></div>
@@ -2751,6 +2775,35 @@ document.addEventListener('click', async (e) => {
       UI.songEdit = null; UI.bopStep = 0; save(); renderDrawer(); renderStageArea(); break;
     }
     case 'songEdit': UI.songEdit = a.dataset.id || null; renderDrawer(); break;
+    case 'bopShowByAll': {
+      const on = c.bop.showBy !== false;
+      for (const x of DATA.classes) if (x.bop && x.bop.enabled) x.bop.showBy = on;
+      save(); renderDrawer(); renderStageArea(); toast(`"Suggested by" is now ${on ? 'shown' : 'hidden'} in every Bop or Flop class.`); break;
+    }
+    case 'songCopy': songCopyDialog(c, a.dataset.id); break;
+    case 'cpAll': case 'cpNone': document.querySelectorAll('#mBody input[data-copyto]').forEach(x => x.checked = act === 'cpAll'); break;
+    case 'songCopyGo': {
+      const song = c.bop.songs.find(s => s.id === a.dataset.id); if (!song) return;
+      const ids = [...document.querySelectorAll('#mBody input[data-copyto]:checked')].map(x => x.dataset.copyto);
+      if (!ids.length) { alert('Pick at least one class.'); return; }
+      const makeCurrent = $('#cpCurrent').checked, keepBy = $('#cpBy') ? $('#cpBy').checked : false;
+      const byName = suggestedByName(c, song);
+      const teacher = c.title.replace(/^Grade \S+\s*[–-]\s*/, '');
+      let added = 0, updated = 0;
+      for (const id of ids) {
+        const t = getClass(id); if (!t) continue;
+        if (!t.bop) t.bop = {enabled: true, defaultView: 'bop', songs: []};
+        const same = t.bop.songs.find(x => (song.youtube && x.youtube === song.youtube) || (!song.youtube && x.song === song.song && x.artist === song.artist));
+        const by = keepBy && byName ? (song.suggestedBy.kind === 'student' ? {kind: 'other', name: `${byName} (${teacher})`} : JSON.parse(JSON.stringify(song.suggestedBy))) : null;
+        const fields = {song: song.song, artist: song.artist, year: song.year, country: song.country, genre: song.genre, youtube: song.youtube, suggestedBy: by};
+        let target;
+        if (same) { if (!by) delete fields.suggestedBy; Object.assign(same, fields); target = same; updated++; }
+        else { target = Object.assign({id: uid('g'), date: todayISO()}, fields); t.bop.songs.push(target); added++; }
+        if (makeCurrent) t.bop.currentSongId = target.id;
+      }
+      save(); closeModal(); renderDrawer();
+      toast(`Copied to ${ids.length} class${ids.length === 1 ? '' : 'es'}${makeCurrent ? ' and set as the current song' : ''}.`); break;
+    }
     case 'songCurrent': c.bop.currentSongId = a.dataset.id; UI.bopStep = 0; save(); renderDrawer(); renderStageArea(); break;
     case 'songDel': if (confirm('Delete this song from the history?')) { c.bop.songs = c.bop.songs.filter(s => s.id !== a.dataset.id); if (c.bop.currentSongId === a.dataset.id) c.bop.currentSongId = null; save(); renderDrawer(); renderStageArea(); } break;
     case 'schedAdd': c.schedule.push({day: 1, start: '09:00', end: '09:45'}); save(); renderDrawer(); break;
@@ -2872,6 +2925,7 @@ document.addEventListener('change', (e) => {
     case 'histStudent': UI.histStudent = a.value || null; renderDrawer(); break;
     case 'bopEnabled': c.bop.enabled = a.checked; save(); renderClass(); renderDrawer(); break;
     case 'bopDefault': c.bop.defaultView = a.checked ? 'bop' : 'chart'; delete UI.bopView[c.id]; save(); renderClass(); break;
+    case 'bopShowBy': c.bop.showBy = a.checked; UI.bopStep = Math.min(UI.bopStep, bopMaxStep(c)); save(); renderDrawer(); renderStageArea(); break;
     case 'clsField': c[a.dataset.f] = a.value; save(); renderClass(); break;
     case 'clsHr': c.hrKeys = a.value.split(',').map(x => x.trim()).filter(Boolean); save(); break;
     case 'clsNeighbor': if (a.value) c.neighborMode = a.value; else delete c.neighborMode; save(); renderDrawer(); renderStageArea(); break;
@@ -2924,7 +2978,7 @@ document.addEventListener('keydown', (e) => {
   if ((next || prev) && DATA) {
     e.preventDefault();
     if (UI.view === 'class' && c && bopActive(c) && currentSong(c) && UI.viewVersion == null) {
-      if (next && UI.bopStep < 2) { UI.bopStep++; renderStageArea(); return; }
+      if (next && UI.bopStep < bopMaxStep(c)) { UI.bopStep++; renderStageArea(); return; }
       if (prev && UI.bopStep > 0) { UI.bopStep--; renderStageArea(); return; }
     }
     stepClass(next ? 1 : -1);
