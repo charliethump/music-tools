@@ -191,7 +191,7 @@ body.aus-active #floor-svg,.drummer-col.has-bg #floor-svg{opacity:0}
         <span><span class="ldot" style="background:#2e7d32"></span>Stick click</span>
       </div>
       <div class="staff-opts">
-        <button id="count-btn" class="chip-toggle">Beat numbers</button>
+        <button id="count-btn" class="chip-toggle" title="Click to change what shows under the notes">Labels off</button>
         <div class="seg seg-sm" id="measures-seg" role="group" aria-label="Measures">
           <button type="button" data-measures="2">2 measures</button>
           <button type="button" data-measures="4">4 measures</button>
@@ -412,7 +412,7 @@ if(state.isLooping){
 }
 }
 function toSvgY(clientY){const s=document.getElementById('staff-svg'),r=s.getBoundingClientRect();return(clientY-r.top)/r.height*274;}
-const state={selectedNote:null,bpm:92,isPlaying:false,isLooping:false,showCount:false,metronome:false,countOff:false,timeline:mkEmpty(2),activeBeat:null,measures:2};
+const state={selectedNote:null,bpm:92,isPlaying:false,isLooping:false,showCount:false,labelMode:'off',metronome:false,countOff:false,timeline:mkEmpty(2),activeBeat:null,measures:2};
 function mkEmpty(m){return Array.from({length:m||state.measures},()=>Array.from({length:4},()=>[]));}
 function svgE(tag,a){const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const[k,v]of Object.entries(a))e.setAttribute(k,v);return e;}
 function drawCountLabels(){
@@ -426,12 +426,13 @@ const cx=bx(m,b),sw=slotW(m,b),bn=b+1;
 if(!notes.length)continue;
 const type=notes[0].type;
 let items=[];
-if(type==='quarter')items=[{x:cx,t:`${bn}`,bold:true}];
+if(state.labelMode==='syll'){const sp=sw*0.19,fs=Math.min(28,sp/1.55),bs=Math.min(35,sw*0.36/1.6);if(type==='quarter')items=[{x:cx,t:'du',bold:true,fs:Math.min(35,sw*0.5)}];else if(type==='rest')items=[{x:cx,t:'shh',bold:true,fs:Math.min(35,sw*0.5)}];else if(type==='eighth')items=[{x:cx-sw*0.18,t:'du',bold:true,fs:bs},{x:cx+sw*0.18,t:'de',bold:false,fs:Math.min(28,bs)}];else if(type==='sixteenth')items=[{x:cx-sw*0.28,t:'du',bold:true,fs:fs},{x:cx-sw*0.09,t:'ta',bold:false,fs:fs},{x:cx+sw*0.09,t:'de',bold:false,fs:fs},{x:cx+sw*0.28,t:'ta',bold:false,fs:fs}];if(items.length>1){const hy=[];for(let i=0;i<items.length-1;i++)hy.push({x:(items[i].x+items[i+1].x)/2,t:'-',bold:false,fs:items[i+1].fs});items=items.concat(hy);}}
+else if(type==='quarter')items=[{x:cx,t:`${bn}`,bold:true}];
 else if(type==='rest')items=[{x:cx,t:`(${bn})`,bold:true}];
 else if(type==='eighth')items=[{x:cx-sw*0.18,t:`${bn}`,bold:true},{x:cx+sw*0.18,t:'+',bold:false}];
 else if(type==='sixteenth')items=[{x:cx-sw*0.28,t:`${bn}`,bold:true},{x:cx-sw*0.09,t:'e',bold:false},{x:cx+sw*0.09,t:'+',bold:false},{x:cx+sw*0.28,t:'a',bold:false}];
-items.forEach(({x,t,bold})=>{
-const el=svgE('text',{x:Math.round(x),y:Y,'text-anchor':'middle','font-size':bold?'35':'28','font-weight':bold?'700':'400','font-family':'Segoe UI,system-ui,sans-serif',fill:bold?'#333':'#777'});
+items.forEach(({x,t,bold,fs})=>{
+const el=svgE('text',{x:Math.round(x),y:Y,'text-anchor':'middle','font-size':fs?String(Math.round(fs)):(bold?'35':'28'),'font-weight':bold?'700':'400','font-family':'Segoe UI,system-ui,sans-serif',fill:bold?'#333':'#777'});
 el.textContent=t;
 cl.appendChild(el);
 });
@@ -731,7 +732,7 @@ const g=svgE('g',{style:'opacity:0.3'});
 drawRest(g,bx(m,b),'#777');
 if(state.showCount){
 const t=svgE('text',{x:Math.round(bx(m,b)),y:244,'text-anchor':'middle','font-size':'35','font-weight':'700','font-family':'Segoe UI,system-ui,sans-serif',fill:'#555'});
-t.textContent=`(${b+1})`;
+t.textContent=state.labelMode==='syll'?'shh':`(${b+1})`;
 g.appendChild(t);
 }
 gr.appendChild(g);
@@ -859,7 +860,7 @@ else if(state.isPlaying)stopPlayback();
 else _triggerPlay();
 });
 document.getElementById('loop-btn').addEventListener('click',()=>{if(_marioMode)return;resetMarioLockCounter();state.isLooping=!state.isLooping;document.getElementById('loop-btn').classList.toggle('active',state.isLooping);render();});
-document.getElementById('count-btn').addEventListener('click',()=>{state.showCount=!state.showCount;document.getElementById('count-btn').classList.toggle('active',state.showCount);render();});
+document.getElementById('count-btn').addEventListener('click',()=>{const order=['off','counts','syll'],names={off:'Labels off',counts:'Beat numbers',syll:'Syllables'};state.labelMode=order[(order.indexOf(state.labelMode)+1)%3];state.showCount=state.labelMode!=='off';const btn=document.getElementById('count-btn');btn.textContent=names[state.labelMode];btn.classList.toggle('active',state.showCount);render();});
 document.getElementById('metro-btn').addEventListener('click',()=>{state.metronome=!state.metronome;document.getElementById('metro-btn').classList.toggle('active',state.metronome);});
 document.getElementById('countoff-btn').addEventListener('click',()=>{if(_marioMode)return;state.countOff=!state.countOff;document.getElementById('countoff-btn').classList.toggle('active',state.countOff);});
 document.getElementById('clear-btn').addEventListener('click',()=>{resetMarioLockCounter();document.getElementById('confirm-overlay').classList.add('visible');});
