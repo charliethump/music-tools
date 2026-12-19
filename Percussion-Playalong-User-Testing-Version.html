@@ -6044,6 +6044,18 @@ function sylPop(pt,tw,beat){
   const e=pt-tw;if(e<0)return[lo,1];
   const a=e<beat?1-(1-lo)*(e/beat):lo,sc=e<.15?1+.15*(1-e/.15):1;return[a,sc];
 }
+/* ---- Keep the music and the picture together when the time before the music changes (opening cards, lead-in).
+   Playing: the music keeps going and the playhead moves with it. Paused: the playhead stays on the same spot in the music. ---- */
+{const base=buildTimeline;buildTimeline=function(){
+  const old=typeof TL!=='undefined'&&TL?TL.pad:null,t0=ui.t,playing=ui.playing,now=playing?songTime():ui.t;
+  base.apply(this,arguments);
+  if(old==null||ui.exporting)return;
+  const d=TL.pad-old;if(Math.abs(d)<1e-6)return;
+  if(playing){
+    if(now>=old){playStart-=d;schedUntil+=d;}                 // music already playing: just relabel the clock
+    else{pause();ui.t=Math.max(0,Math.min(now,TL.pad));play();} // still before the music: start again from the same moment
+  }else ui.t=Math.max(0,Math.min(duration(),t0<=old?Math.min(t0,TL.pad):t0+d));
+};}
 document.getElementById('playBtn').addEventListener('click',()=>ui.playing?pause():play());
 document.getElementById('clickTog').addEventListener('click',e=>{ui.click=!ui.click;e.currentTarget.setAttribute('aria-pressed',ui.click);});
 document.getElementById('undoBtn').addEventListener('click',undo);
