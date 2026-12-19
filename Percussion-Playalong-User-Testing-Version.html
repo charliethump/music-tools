@@ -277,6 +277,7 @@ details.more>.stack,details.more>.box{margin-top:10px}
 .facestat{font-weight:700;color:var(--ink)}.facestat.busy{color:var(--acc)}
 .cards{gap:6px}.cardrow{display:flex;align-items:center;gap:8px}.cardrow .switch{flex:1}.cardrow input[type=number]{width:70px}.cardwarn{color:#8A5A00;font-weight:700}
 .fontseg button{font-size:15px}
+#sbOpts.dimmed{opacity:.45}
 </style>
 </head>
 <body>
@@ -533,6 +534,10 @@ details.more>.stack,details.more>.box{margin-top:10px}
         <div class="field"><span class="lab">Background area <span class="help" style="font-weight:600">(drag the box, drag its corner to resize)</span></span>
           <div class="bgpick" id="bgPick"><canvas id="bgPickCv" width="480" height="270"></canvas><div class="bgbox" id="bgBox"><div class="bgh" id="bgHandle"></div></div></div>
           <div class="row" style="margin-top:6px"><button class="mini" id="bgBoxReset">Reset the box</button></div></div>
+        <div class="field"><span class="lab">Border line</span>
+          <div class="seg wide" id="sbPos" role="group" aria-label="Border line"><button data-sb="none">None</button><button data-sb="top">Top</button><button data-sb="bottom">Bottom</button><button data-sb="both">Both</button></div>
+          <div class="row" id="sbOpts" style="margin-top:8px;gap:14px"><label class="row" style="gap:6px;font-weight:700">Color <input type="color" id="sbColor" value="#000000"></label><label class="row" style="gap:6px;font-weight:700">Thickness <input type="number" id="sbW" min="1" max="40" step="1" value="8" style="width:64px"> px</label></div>
+          <span class="help">A line along the edge of the strip, to separate it from the class video behind it.</span></div>
         <label class="switch"><input type="checkbox" id="stripPrev"><span class="track"></span>Show the strip in the preview</label>
         <div class="row"><button class="btn primary" id="stripBtn">Make the strip video</button><span class="help" id="stripSize"></span></div>
       </div>
@@ -3101,7 +3106,7 @@ async function loadAssets(){
 
 /* ================= Geometry (1080p, from the summer tool's renderer) ================= */
 const K=2;                                   // preview.js used half-size pixels; literal pixel values there are doubled here
-const TOP_ROW_Y=440,BOTTOM_ROW_Y=880,SYMBOL_SIZE=110,SYMBOL_GAP=18;
+let TOP_ROW_Y=440,BOTTOM_ROW_Y=880;const ROW_BASE=[440,880],ROW_DROP_MAX=140,SYMBOL_SIZE=110,SYMBOL_GAP=18;
 const COND_W=110,COND_H=330,FOOT=20;
 const STICK_H=COND_H-FOOT,STICK_W=9,BEAM_H=24,BEAM_GAP=4,FLAG_FH=Math.round(STICK_H*0.5),NOTE_SHADOW=3;
 const SUST_H=Math.round(COND_H*0.64),SUST_W=Math.round(345/376*COND_H*0.64),SUST_SAG=30,WALK_CYCLE=0.5;
@@ -3288,6 +3293,7 @@ function buildTimeline(){
   const cardsT=cardsTotal(),pad=(S.beats.length>=2?Math.max(0,need):0)+cardsT;   // no lead-in until the beats are tapped; opening cards come first
   const end=secs.length?secs[secs.length-1].t1:0;
   TL={R,secs,count,pad,end,cards:cardsT};
+  rowsPlace(R);
   if(rigOn())R.forEach(rigFitSeq);
 }
 function duration(){return TL.pad+(song.buf?Math.max(song.buf.duration,0):Math.max(4,TL.end+2));}
@@ -3541,6 +3547,34 @@ function rigFigure(r,t,rowY){
    Steps 1 and 2 stop as soon as the hops can stay at 75% or more. Sequences that fit are left alone.
    The result sits on r.fit {hopK,sizeK,stackK,note} and r.layout.stackK. */
 const RIG_TOP_MARGIN=12;
+/* How many pixels short this rhythm is of room for full hops at its current row (0 = it fits) */
+function rigNeed(r){
+  r.layout={...r.layout,stackK:1};const want=S.rigHop??1;
+  const P=rigPlanSeq(r);if(!P)return 0;
+  const sym=r.layout.symSize,U=rigU(r),ch=rigHeight((rigHop().size||.32)*U),rowTop=r.rowY-sym/2,lim=RIG_TOP_MARGIN*K;
+  const TOP=c=>rowTop-cellLift(r,c);let need=0;
+  const chk=(yTop,peak)=>{const rm=yTop-ch-lim;need=Math.max(need,peak>0?want*peak-rm:-rm);};
+  P.hops.forEach((hp,j)=>{const ya=TOP(hp.a.c),yb=TOP(hp.b.c);chk(ya,0);chk(yb,0);if(!hp.sus)chk((ya+yb)/2,RIG.hopPlan(hp.D,rigOpts(P,j)).height*RIG_HOP_PX*U);});
+  const ya=TOP(P.exit.a.c);chk(ya,0);chk((ya+rowTop)/2,RIG.hopPlan(P.exit.D,rigOpts(P,P.n-1)).height*RIG_HOP_PX*U);
+  chk(rowTop,RIG.hopPlan(2*P.De,rigOpts(P,-1)).height*RIG_HOP_PX*U);
+  return need;
+}
+/* Both rows move down together, only as far as the top row's hops need and the bottom row has room for.
+   Fixed for the whole video so nothing shifts mid-song. */
+function rowsPlace(R){
+  let off=0;
+  if(rigOn()&&S.rigFitOn!==false&&R.length){
+    R.forEach(r=>{r.rowY=ROW_BASE[r.k%2];});
+    let need=0;R.forEach(r=>{if(r.k%2===0)need=Math.max(need,rigNeed(r));});
+    let room=ROW_DROP_MAX;
+    R.forEach(r=>{if(r.k%2!==1)return;const sym=r.layout.symSize,syl=Math.max(22,Math.min(50,Math.round(sym*0.42)));
+      const bot=sylOn(r)?sym/2+18+syl*1.1:sym/2+SH_DY+SH_INSTR;room=Math.min(room,H-24-(ROW_BASE[1]+bot));});
+    off=Math.max(0,Math.min(Math.ceil(need/10)*10,Math.floor(room/10)*10));
+  }
+  TOP_ROW_Y=ROW_BASE[0]+off;BOTTOM_ROW_Y=ROW_BASE[1]+off;TL_ROW_OFF=off;
+  R.forEach(r=>{r.rowY=r.k%2===0?TOP_ROW_Y:BOTTOM_ROW_Y;});
+}
+let TL_ROW_OFF=0;
 function rigFitSeq(r){
   r.layout={...r.layout,stackK:1};const want=S.rigHop??1;
   r.fit={hopK:want,sizeK:1,stackK:1,note:''};
@@ -4185,7 +4219,7 @@ function stripAlpha(P,k,t){
   if(P.fout[k])a=Math.min(a,ramp(t,P.fout[k],false));
   return a;
 }
-function drawStripRow(c,r,t,a,topLimit){
+function drawStripRow(c,r,t,a,topLimit,pass){   // pass 1: the row, pass 2: sustain and conductor
   const live=t>=rigLiveFrom(r)&&t<=r.t1+0.05;
   let arc=live?conductorArc(r,t):null;
   if(arc&&arc.arcH>0){
@@ -4201,12 +4235,13 @@ function drawStripRow(c,r,t,a,topLimit){
     for(const s of r.sustains)if(s.type==='roll'&&frac>=s.startCell)rollHide.add(s.startCell+':'+s.startInst);
     if(!sst)for(const s of r.sustains)if(frac>s.endCell){const v=Math.max(0,1-(t-r.cellT[s.endCell])/0.5);spA.set(s.startCell+':'+s.startInst,v);spA.set(s.endCell+':'+s.endInst,v);}
   }
-  if(a>0.001){
+  if(pass!==2&&a>0.001){
     drawRowFull(c,r,true,0,0,(!sst&&arc)?arc:null,rollHide,t,spA.size?spA:null,a<0.999?a:null);
     c.save();c.globalAlpha=a;ropes(c,r,0);
     if(frac!==null)for(const s of r.sustains)if(s.type==='roll'&&frac>s.endCell){const v=Math.max(0,1-(t-r.cellT[s.endCell])/0.5);drawRollDone(c,r,s,0,t,0,v);}
     c.restore();
   }
+  if(pass===1)return;
   if(sst){if(sst.s.type==='roll')drawRoll(c,r,sst,0,t);else drawTightrope(c,r,sst,0);}
   if(rigOn()){if(live)drawRigStrip(c,r,t,topLimit);}
   else if(!sst&&arc)drawConductor(c,arc.x,condY(r,0,arc),pickFrame(arc,false));
@@ -4218,10 +4253,10 @@ function drawFCStrip(c,vt,still){
   const oL=EDGE_L,oR=EDGE_R;EDGE_L=P.edgeL;EDGE_R=P.edgeR;
   c.save();c.translate(W/2,P.rowYpx);c.scale(P.s,P.s);c.translate(-W/2,0);
   let owner=-1;
-  P.rows.forEach((r,k)=>{
+  for(const pass of[1,2])P.rows.forEach((r,k)=>{
     const a=stripAlpha(P,k,t),live=t>=rigLiveFrom(r)&&t<=r.t1+0.05;
-    if(a>0.001||live)drawStripRow(c,r,t,a,P.topLimit);
-    if(a>0.5&&(owner<0||t>=r.t0-0.3))owner=k;
+    if(a>0.001||live)drawStripRow(c,r,t,a,P.topLimit,pass);
+    if(pass===1&&a>0.5&&(owner<0||t>=r.t0-0.3))owner=k;
   });
   c.restore();EDGE_L=oL;EDGE_R=oR;
   // titles and listening words, scaled to the strip
@@ -4232,6 +4267,7 @@ function drawFCStrip(c,vt,still){
   for(const e of TL.count){
     if(t<e.t||t>=e.end)continue;countWord(c,e.w,W/2,h/2,h*0.8);
   }
+  drawStripBorder(c,h);
   if(!still){const f=fadeLevel(vt);if(f>0){c.fillStyle=`rgba(0,0,0,${f})`;c.fillRect(0,0,W,h);}}
   c.restore();
 }
@@ -5816,7 +5852,7 @@ function presetSync(){
 }
 document.querySelectorAll('[data-pre]').forEach(b=>b.addEventListener('click',()=>{Object.assign(S,PRESETS[b.dataset.pre].v);syncCharOpts();afterEdit();}));
 
-function utSync(){stepsSync();bmSync();presetSync();cardsSync();fontSync();if(typeof faceSync==='function')faceSync();}
+function utSync(){sbSync();stepsSync();bmSync();presetSync();cardsSync();fontSync();if(typeof faceSync==='function')faceSync();}
 
 /* ---- header: example, start over ---- */
 $u('newProj').addEventListener('click',()=>{
@@ -5901,6 +5937,24 @@ $u('doneOk').addEventListener('click',()=>$u('doneDlg').close());
 /* A click in the notes grid right after typing in a text box: the box commits on blur, which redraws the grid
    between mouse down and mouse up, so the click landed on nothing. Keep focus where it is for grid buttons. */
 gridEl.addEventListener('pointerdown',e=>{if(e.button===0&&e.target.closest('button'))e.preventDefault();},true);
+
+/* ---- Strip video border line: S.stripBorder = {pos: none|top|bottom|both, color, w} ---- */
+function sbClean(b){b=b&&typeof b==='object'?b:{};return{pos:['none','top','bottom','both'].includes(b.pos)?b.pos:'none',color:/^#[0-9a-f]{6}$/i.test(b.color||'')?b.color:'#000000',w:Number.isFinite(+b.w)?Math.max(1,Math.min(40,Math.round(+b.w))):8};}
+{const base=cleanState;cleanState=function(p){const s=base(p);s.stripBorder=sbClean(p&&p.stripBorder);return s;};}
+function drawStripBorder(c,h){
+  const b=sbClean(S.stripBorder);if(b.pos==='none')return;
+  c.fillStyle=b.color;if(b.pos!=='bottom')c.fillRect(0,0,W,b.w);if(b.pos!=='top')c.fillRect(0,h-b.w,W,b.w);
+}
+function sbSync(){
+  const b=sbClean(S.stripBorder);
+  document.querySelectorAll('[data-sb]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.sb===b.pos));
+  $u('sbColor').value=b.color;if(document.activeElement!==$u('sbW'))$u('sbW').value=b.w;
+  $u('sbOpts').classList.toggle('dimmed',b.pos==='none');$u('sbColor').disabled=$u('sbW').disabled=b.pos==='none';
+}
+document.querySelectorAll('[data-sb]').forEach(x=>x.addEventListener('click',()=>{S.stripBorder={...sbClean(S.stripBorder),pos:x.dataset.sb};afterEdit();}));
+$u('sbColor').addEventListener('input',e=>{S.stripBorder={...sbClean(S.stripBorder),color:e.target.value};redraw();});
+$u('sbColor').addEventListener('change',e=>{S.stripBorder={...sbClean(S.stripBorder),color:e.target.value};afterEdit();});
+$u('sbW').addEventListener('change',e=>{S.stripBorder=sbClean({...S.stripBorder,w:e.target.value});afterEdit();});
 document.getElementById('playBtn').addEventListener('click',()=>ui.playing?pause():play());
 document.getElementById('clickTog').addEventListener('click',e=>{ui.click=!ui.click;e.currentTarget.setAttribute('aria-pressed',ui.click);});
 document.getElementById('undoBtn').addEventListener('click',undo);
