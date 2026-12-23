@@ -97,7 +97,15 @@
   .card h2 { margin: 0 0 10px; font-size: 1.05rem; }
   .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
   .field label { font-size: 0.85rem; color: var(--ink-soft); font-weight: bold; }
-  #names { min-height: 340px; resize: vertical; line-height: 1.5; }
+  #names { min-height: 260px; resize: vertical; line-height: 1.5; }
+  .rules-head { display: grid; grid-template-columns: 1fr 96px 58px 30px; gap: 6px; font-size: 0.78rem; color: var(--ink-soft); font-weight: bold; padding: 0 2px 4px; }
+  .rule-row { display: grid; grid-template-columns: 1fr 96px 58px 30px; gap: 6px; align-items: center; margin-bottom: 6px; }
+  .rule-row select, .rule-row input { min-width: 0; width: 100%; padding: 6px 7px; }
+  .rule-row input { text-align: center; }
+  .rule-row.bad select:first-child { border-color: #e2a13a; background: #fff8ec; }
+  .rule-row .rm { width: 28px; height: 28px; font-size: 1.1rem; }
+  #addRule { margin-top: 2px; }
+  #ruleNote { margin-top: 6px; }
   .note { font-size: 0.82rem; color: var(--ink-soft); margin: 4px 0 0; }
   .warn { color: #a5600a; }
 
@@ -435,6 +443,13 @@
         <textarea id="names" spellcheck="false" placeholder="Paste names here, one per line"></textarea>
         <p class="note" id="nameNote"></p>
       </div>
+      <div class="field">
+        <label>Placement rules (students never see these)</label>
+        <div class="rules-head" id="rulesHead" hidden><span>Student</span><span>Must be in</span><span style="text-align:center">Number</span><span></span></div>
+        <div id="ruleRows"></div>
+        <div><button id="addRule">Add placement rule</button></div>
+        <p class="note" id="ruleNote">Example: Ava must be in the top 3, Ben must be in the bottom 5.</p>
+      </div>
     </div>
 
     <div class="card">
@@ -602,12 +617,15 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     t: '',
     h: '',
     s: [],
-    i: [['handdrum', 5], ['tambourine', 5], ['sticks', 5], ['triangle', 5]]
+    i: [['handdrum', 5], ['tambourine', 5], ['sticks', 5], ['triangle', 5]],
+    r: []
   };
   let cfg = JSON.parse(JSON.stringify(DEFAULT));
 
   function encodeCfg(c) {
-    const json = JSON.stringify(c);
+    const cc = Object.assign({}, c);
+    if (!cc.r || !cc.r.length) delete cc.r;
+    const json = JSON.stringify(cc);
     return btoa(unescape(encodeURIComponent(json))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
   function decodeCfg(str) {
@@ -624,6 +642,10 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
         if (typeof r[2] === 'string' && r[2].trim()) out.push(r[2].trim());
         return out;
       });
+      // Placement rules: [name, 't' (top) or 'b' (bottom), how many]
+      c.r = (Array.isArray(c.r) ? c.r : []).filter(r => Array.isArray(r) && typeof r[0] === 'string' && (r[1] === 't' || r[1] === 'b'))
+        .map(r => [r[0].trim(), r[1], Math.max(1, Math.min(99, parseInt(r[2], 10) || 1))]);
+      if (!c.r.length) delete c.r;
       return c;
     } catch (e) { return null; }
   }
@@ -716,6 +738,61 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
   };
   function updateSoundBtn() { $('soundBtn').textContent = muted ? 'Sound: off' : 'Sound: on'; }
 
+  /* ================= Placement rules ================= */
+  // Rules that apply to a list of names (by first exact match), as windows of positions [lo, hi)
+  function ruleWindows(names) {
+    const N = names.length, used = new Set(), out = [];
+    (cfg.r || []).forEach(([nm, side, x]) => {
+      const j = names.findIndex((n, k) => n === nm && !used.has(k));
+      if (j < 0) return;
+      used.add(j);
+      const k = Math.min(x, N);
+      out.push({ j, lo: side === 't' ? 0 : N - k, hi: side === 't' ? k : N });
+    });
+    return out;
+  }
+  // Exact check: earliest-deadline-first assignment of slots (works because every window is an interval)
+  function edfAssign(wins, N) {
+    const taken = new Array(N).fill(false), place = new Map(), failed = [];
+    wins.slice().sort((a, b) => a.hi - b.hi || a.lo - b.lo).forEach(w => {
+      let s = w.lo;
+      while (s < w.hi && taken[s]) s++;
+      if (s < w.hi) { taken[s] = true; place.set(w.j, s); } else failed.push(w);
+    });
+    return { place, failed };
+  }
+  // Random order of the given name indices that respects the placement rules
+  function constrainedOrder(present) {
+    const names = present.map(j => cfg.s[j]);
+    const N = names.length;
+    const wins = ruleWindows(names);
+    if (!wins.length) return shuffle(present);
+    let place = null;
+    // Try random placements (most restricted first); fall back to the exact method if needed
+    for (let tries = 0; tries < 300 && !place; tries++) {
+      const taken = new Array(N).fill(false), p = new Map();
+      let ok = true;
+      for (const w of shuffle(wins).sort((a, b) => (a.hi - a.lo) - (b.hi - b.lo))) {
+        const free = [];
+        for (let s = w.lo; s < w.hi; s++) if (!taken[s]) free.push(s);
+        if (!free.length) { ok = false; break; }
+        const s = free[randInt(free.length)];
+        taken[s] = true; p.set(w.j, s);
+      }
+      if (ok) place = p;
+    }
+    if (!place) {
+      // Fits as many rules as possible; says nothing, since this screen is projected
+      place = edfAssign(wins, N).place;
+    }
+    const slots = new Array(N).fill(null);
+    place.forEach((s, j) => { slots[s] = j; });
+    const rest = shuffle(names.map((_, k) => k).filter(k => !place.has(k)));
+    let q = 0;
+    for (let s = 0; s < N; s++) if (slots[s] === null) slots[s] = rest[q++];
+    return slots.map(k => present[k]);
+  }
+
   /* ================= SETUP VIEW ================= */
   function readNames() {
     return $('names').value.split(/\r?\n/).map(s => s.replace(/\t/g, ' ').trim()).filter(Boolean);
@@ -726,7 +803,64 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     cfg.s = readNames();
     setHash(true);
     updateCoverage();
+    refreshRuleOptions();
   }
+
+  function renderRules() {
+    if (!cfg.r) cfg.r = [];
+    const box = $('ruleRows');
+    box.innerHTML = '';
+    cfg.r.forEach((rule, idx) => {
+      const el = document.createElement('div');
+      el.className = 'rule-row';
+      el.innerHTML = `
+        <select class="who" tabindex="-1" aria-label="Student"></select>
+        <select class="side" tabindex="-1" aria-label="Top or bottom">
+          <option value="t"${rule[1] === 't' ? ' selected' : ''}>top</option>
+          <option value="b"${rule[1] === 'b' ? ' selected' : ''}>bottom</option>
+        </select>
+        <input type="number" class="x" min="1" max="99" value="${rule[2]}" aria-label="How many">
+        <button class="rm" tabindex="-1" aria-label="Remove rule" title="Remove rule">&times;</button>`;
+      el.querySelector('.who').addEventListener('change', e => { if (typingTimer) commit(); rule[0] = e.target.value; syncFromSetup(); commit(); });
+      el.querySelector('.side').addEventListener('change', e => { if (typingTimer) commit(); rule[1] = e.target.value; syncFromSetup(); commit(); });
+      const x = el.querySelector('.x');
+      x.addEventListener('input', () => { rule[2] = Math.max(1, Math.min(99, parseInt(x.value, 10) || 1)); syncFromSetup(); commitSoon(); });
+      x.addEventListener('blur', () => { x.value = rule[2]; });
+      el.querySelector('.rm').addEventListener('click', () => { if (typingTimer) commit(); cfg.r.splice(idx, 1); renderRules(); syncFromSetup(); commit(); });
+      box.appendChild(el);
+    });
+    $('rulesHead').hidden = cfg.r.length === 0;
+    refreshRuleOptions();
+  }
+  // Keep each rule's student menu in step with the names box
+  function refreshRuleOptions() {
+    if (!cfg.r) cfg.r = [];
+    const rows = [...$('ruleRows').children];
+    const names = [...new Set(cfg.s)];
+    rows.forEach((el, idx) => {
+      const rule = cfg.r[idx];
+      if (!rule) return;
+      const others = new Set(cfg.r.filter((_, k) => k !== idx).map(r => r[0]));
+      const missing = !names.includes(rule[0]);
+      const opts = names.filter(n => n === rule[0] || !others.has(n))
+        .map(n => `<option value="${esc(n)}"${n === rule[0] ? ' selected' : ''}>${esc(n)}</option>`);
+      if (missing) opts.unshift(`<option value="${esc(rule[0])}" selected>${esc(rule[0] || 'Pick a student')}${rule[0] ? ' (not in list)' : ''}</option>`);
+      const sel = el.querySelector('.who');
+      const html = opts.join('');
+      if (sel.innerHTML !== html) sel.innerHTML = html;
+      el.classList.toggle('bad', missing);
+    });
+    const free = names.filter(n => !cfg.r.some(r => r[0] === n));
+    $('addRule').disabled = free.length === 0;
+  }
+  $('addRule').addEventListener('click', () => {
+    if (!cfg.r) cfg.r = [];
+    const free = [...new Set(cfg.s)].filter(n => !cfg.r.some(r => r[0] === n));
+    if (!free.length) return;
+    if (typingTimer) commit();
+    cfg.r.push([free[0], 't', 3]);
+    renderRules(); syncFromSetup(); commit();
+  });
   function updateCoverage() {
     const n = cfg.s.length, total = totalInstruments();
     const dupes = cfg.s.filter((x, i) => cfg.s.findIndex(y => y.toLowerCase() === x.toLowerCase()) !== i);
@@ -740,6 +874,10 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     } else if (total < n) {
       cov.className = 'coverage short';
       cov.textContent = n + ' students but only ' + total + ' instruments - ' + (n - total) + ' short. Add instruments or remove names.';
+    } else if (edfAssign(ruleWindows(cfg.s), n).failed.length) {
+      const f = edfAssign(ruleWindows(cfg.s), n).failed[0];
+      cov.className = 'coverage short';
+      cov.textContent = 'The placement rules can\'t all fit - too many students share the ' + (f.lo === 0 ? 'top' : 'bottom') + ' spots. Widen a rule or remove one.';
     } else {
       ok = true;
       cov.className = 'coverage ok';
@@ -753,7 +891,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
   /* ----- Setup undo ----- */
   let undoStack = [], lastSnap = null, typingTimer = null;
   function snap() {
-    return JSON.stringify({ t: $('className').value, h: $('heading').value, n: $('names').value, i: cfg.i });
+    return JSON.stringify({ t: $('className').value, h: $('heading').value, n: $('names').value, i: cfg.i, r: cfg.r || [] });
   }
   function commit() {
     clearTimeout(typingTimer); typingTimer = null;
@@ -779,8 +917,10 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     $('heading').value = s.h;
     $('names').value = s.n;
     cfg.i = s.i;
+    cfg.r = s.r || [];
     renderRows();
     syncFromSetup();
+    renderRules();
     $('setupUndo').disabled = undoStack.length === 0;
     toast('Undone');
   }
@@ -924,6 +1064,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     renderRows();
     setHash(true);
     updateCoverage();
+    renderRules();
     undoStack = []; clearTimeout(typingTimer); typingTimer = null; lastSnap = snap();
     $('setupUndo').disabled = true;
     document.title = 'Percussion Picker - Setup';
@@ -1212,7 +1353,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     await wait(250);
 
     // 2. Final order: chips line up in order on stage
-    const idx = shuffle(present);
+    const idx = constrainedOrder(present);
     const final = idx.map(j => cfg.s[j]);
     const chipByJ = new Map([...chipsBox.children].map(c => [+c.dataset.j, c]));
     flipChips(chipsBox, () => idx.forEach(j => chipsBox.appendChild(chipByJ.get(j))), 420);
