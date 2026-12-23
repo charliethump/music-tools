@@ -283,6 +283,8 @@
     box-shadow: 0 2px 0 rgba(0,0,0,0.06);
   }
   .chip { position: relative; }
+  .stage.drumming .inst { opacity: 0; }
+  .big-drum { position: fixed; z-index: 25; pointer-events: none; opacity: 0; transition: opacity 0.35s; }
   .chip-x {
     position: absolute;
     top: -7px; right: -7px;
@@ -437,6 +439,15 @@
       <div class="field">
         <label for="heading">Heading on screen</label>
         <input type="text" id="heading" placeholder="Percussion Play-Along">
+      </div>
+      <div class="field">
+        <label for="shuffleStyle">Shuffle style</label>
+        <select id="shuffleStyle" tabindex="-1">
+          <option value="s">Slide and swap</option>
+          <option value="c">Card shuffle</option>
+          <option value="w">Whirlwind</option>
+          <option value="d">Drum bounce</option>
+        </select>
       </div>
       <div class="field">
         <label for="names">Students (one per line)</label>
@@ -623,8 +634,9 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
   let cfg = JSON.parse(JSON.stringify(DEFAULT));
 
   function encodeCfg(c) {
-    const cc = Object.assign({}, c);
-    if (!cc.r || !cc.r.length) delete cc.r;
+    const cc = { t: c.t, h: c.h, s: c.s, i: c.i };
+    if (c.r && c.r.length) cc.r = c.r;
+    if (c.a && c.a !== 's') cc.a = c.a;   // shuffle style; slide and swap is the default
     const json = JSON.stringify(cc);
     return btoa(unescape(encodeURIComponent(json))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
@@ -646,6 +658,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
       c.r = (Array.isArray(c.r) ? c.r : []).filter(r => Array.isArray(r) && typeof r[0] === 'string' && (r[1] === 't' || r[1] === 'b'))
         .map(r => [r[0].trim(), r[1], Math.max(1, Math.min(99, parseInt(r[2], 10) || 1))]);
       if (!c.r.length) delete c.r;
+      if (!['s', 'c', 'w', 'd'].includes(c.a)) c.a = 's';
       return c;
     } catch (e) { return null; }
   }
@@ -730,6 +743,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     o.start(t0); o.stop(t0 + dur + 0.02);
   }
   const sfx = {
+    boom: () => tone(170, 0.35, 'sine', 0.6, 0, 55),
     tick: () => tone(1400, 0.035, 'square', 0.06),
     land: () => { tone(784, 0.18, 'triangle', 0.22); tone(1175, 0.32, 'triangle', 0.2, 0.09); },
     pop:  () => tone(520, 0.12, 'sine', 0.3, 0, 1300),
@@ -800,6 +814,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
   function syncFromSetup() {
     cfg.t = $('className').value.trim();
     cfg.h = $('heading').value.trim();
+    cfg.a = $('shuffleStyle').value;
     cfg.s = readNames();
     setHash(true);
     updateCoverage();
@@ -891,7 +906,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
   /* ----- Setup undo ----- */
   let undoStack = [], lastSnap = null, typingTimer = null;
   function snap() {
-    return JSON.stringify({ t: $('className').value, h: $('heading').value, n: $('names').value, i: cfg.i, r: cfg.r || [] });
+    return JSON.stringify({ t: $('className').value, h: $('heading').value, n: $('names').value, i: cfg.i, r: cfg.r || [], a: $('shuffleStyle').value });
   }
   function commit() {
     clearTimeout(typingTimer); typingTimer = null;
@@ -915,6 +930,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     lastSnap = JSON.stringify(s);
     $('className').value = s.t;
     $('heading').value = s.h;
+    $('shuffleStyle').value = s.a;
     $('names').value = s.n;
     cfg.i = s.i;
     cfg.r = s.r || [];
@@ -1050,6 +1066,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     cfg.i.push([id, 5]);
     renderRows(); syncFromSetup(); commit();
   });
+  $('shuffleStyle').addEventListener('change', () => { if (typingTimer) { const v = $('shuffleStyle').value; $('shuffleStyle').value = cfg.a || 's'; commit(); $('shuffleStyle').value = v; } syncFromSetup(); commit(); });
   ['className', 'heading', 'names'].forEach(id => $(id).addEventListener('input', () => { syncFromSetup(); commitSoon(); }));
   $('copyLink').addEventListener('click', () => copyText(pickerLink(), 'Class link copied'));
   $('startBtn').addEventListener('click', () => { if (!$('startBtn').disabled) openPicker(); });
@@ -1060,6 +1077,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     $('setup').hidden = false;
     $('className').value = cfg.t;
     $('heading').value = cfg.h;
+    $('shuffleStyle').value = cfg.a || 's';
     $('names').value = cfg.s.join('\n');
     renderRows();
     setHash(true);
@@ -1074,7 +1092,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
   // Progress: order = shuffled names, hist = [{k: instIndex or -1 for absent}]; position = hist.length
   let order = null, hist = [], busy = false;
   let out = [];        // indices into cfg.s removed for today before the shuffle (most recent last)
-  const progressKey = () => 'percPicker:progress:' + encodeCfg(cfg);
+  const progressKey = () => 'percPicker:progress:' + encodeCfg(Object.assign({}, cfg, { a: 's' }));
   function saveProgress() {
     try {
       if (order || out.length) localStorage.setItem(progressKey(), JSON.stringify({ order, hist, out, at: Date.now() }));
@@ -1300,6 +1318,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     chip.classList.add('popping');
     setTimeout(() => {
       const box = $('chips');
+      if (busy) { chip.remove(); return; }
       flipChips(box, () => chip.remove(), 260);
       renderPicker(false);
     }, 300);
@@ -1331,36 +1350,8 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     });
   }
 
-  async function randomize() {
-    const present = cfg.s.map((_, j) => j).filter(j => !out.includes(j));
-    if (order || busy || !present.length) return;
-    busy = true;
-    ctx();
-    const veil = $('veil'), chipsBox = $('chips');
-    veil.classList.add('shuffling');
-    $('randomize').style.visibility = 'hidden';
-    renderOrder(null, -1, 'shuffling');
-    $('nowBox').hidden = true;
-
-    // 1. Chips shuffle around the stage a few times
-    const rounds = 7;
-    for (let r = 0; r < rounds; r++) {
-      flipChips(chipsBox, chips => shuffle(chips).forEach(c => chipsBox.appendChild(c)), 260);
-      sfx.tick();
-      setTimeout(sfx.tick, 90);
-      await wait(150 + r * 35);
-    }
-    await wait(250);
-
-    // 2. Final order: chips line up in order on stage
-    const idx = constrainedOrder(present);
-    const final = idx.map(j => cfg.s[j]);
-    const chipByJ = new Map([...chipsBox.children].map(c => [+c.dataset.j, c]));
-    flipChips(chipsBox, () => idx.forEach(j => chipsBox.appendChild(chipByJ.get(j))), 420);
-    sfx.land();
-    await wait(650);
-
-    // 3. Chips fly one by one into the order list; instruments come back
+  // Put the real order list in place with every row hidden, ready for names to land in it
+  function openList(final) {
     hist = [];
     $('nowBox').hidden = false;
     const big = $('bigName');
@@ -1376,6 +1367,28 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     const rows = [...$('orderList').children];
     rows.forEach(r => { r.style.opacity = '0'; });
     $('stage').classList.remove('veiled');
+    return rows;
+  }
+
+  /* ----- Shuffle styles ----- */
+  async function shuffleSlide(idx, final) {
+    const veil = $('veil'), chipsBox = $('chips');
+    // 1. Chips shuffle around the stage a few times
+    const rounds = 7;
+    for (let r = 0; r < rounds; r++) {
+      flipChips(chipsBox, chips => shuffle(chips).forEach(c => chipsBox.appendChild(c)), 260);
+      sfx.tick();
+      setTimeout(sfx.tick, 90);
+      await wait(150 + r * 35);
+    }
+    await wait(250);
+    // 2. Chips line up in the final order
+    const chipByJ = new Map([...chipsBox.children].map(c => [+c.dataset.j, c]));
+    flipChips(chipsBox, () => idx.forEach(j => chipsBox.appendChild(chipByJ.get(j))), 420);
+    sfx.land();
+    await wait(650);
+    // 3. Chips fly one by one into the order list; instruments come back
+    const rows = openList(final);
     const stagger = Math.max(35, Math.min(90, 1600 / final.length));
     final.forEach((nm, i) => {
       setTimeout(() => {
@@ -1402,6 +1415,165 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     });
     veil.classList.add('fade');
     await wait(final.length * stagger + 600);
+  }
+
+  // The other styles animate free-floating copies of the chips.
+  // Each piece has a center (x, y), rotation r and scale s.
+  const easeIO = t => t < 0.5 ? 2 * t * t : 1 - Math.pow(2 - 2 * t, 2) / 2;
+  const easeOut = t => 1 - Math.pow(1 - t, 3);
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  function frames(fn) {
+    return new Promise(done => {
+      let t0 = null;
+      const f = t => { if (t0 === null) t0 = t; if (fn(t - t0) === false) done(); else requestAnimationFrame(f); };
+      requestAnimationFrame(f);
+    });
+  }
+  function put(c) { c.el.style.transform = `translate(${c.x - c.w / 2}px, ${c.y - c.h / 2}px) rotate(${c.r}deg) scale(${c.s})`; }
+  // moves: [{ c, to, arc }] - one shared clock, so everything in a group arrives on the same frame
+  function moveAll(moves, dur, ease) {
+    const m = moves.map(v => ({ c: v.c, arc: v.arc || 0, a: { x: v.c.x, y: v.c.y, r: v.c.r, s: v.c.s }, b: Object.assign({ x: v.c.x, y: v.c.y, r: v.c.r, s: v.c.s }, v.to) }));
+    return frames(t => {
+      const k = Math.min(1, t / dur), e = ease(k);
+      m.forEach(({ c, arc, a, b }) => {
+        for (const p in a) c[p] = a[p] + (b[p] - a[p]) * e;
+        c.y -= arc * 4 * k * (1 - k);
+        put(c);
+      });
+      return k < 1;
+    });
+  }
+  function seatOf(c, row) {
+    const to = row.querySelector('.nm').getBoundingClientRect();
+    const s = Math.max(0.2, to.height / c.h);
+    return { x: to.left - c.pad * s + c.w * s / 2, y: to.top + to.height / 2, r: 0, s };
+  }
+  function landIn(c, row) { c.el.remove(); row.style.opacity = '1'; }
+  async function seat(c, row, dur) { await moveAll([{ c, to: seatOf(c, row) }], dur, easeIO); landIn(c, row); }
+  function makePieces(idx) {
+    return idx.map(j => {
+      const chip = document.querySelector(`#chips .chip[data-j="${j}"]`);
+      const b = chip.getBoundingClientRect(), cs = getComputedStyle(chip);
+      const el = document.createElement('div');
+      el.className = 'chip-fly';
+      el.textContent = cfg.s[j];
+      el.style.fontSize = cs.fontSize;
+      el.style.transformOrigin = '50% 50%';
+      el.style.textAlign = 'center';
+      document.body.appendChild(el);
+      chip.style.visibility = 'hidden';
+      const c = { el, w: el.offsetWidth, h: el.offsetHeight, pad: parseFloat(cs.paddingLeft) + 2, x: b.left + b.width / 2, y: b.top + b.height / 2, r: 0, s: 1 };
+      put(c);
+      return c;
+    });
+  }
+
+  async function shuffleCards(o, final, S) {
+    const N = o.length, cx = S.left + S.width / 2, cy = S.top + S.height / 2;
+    const W = Math.max(...o.map(c => c.w));
+    o.forEach(c => { c.el.style.width = W + 'px'; c.el.style.borderRadius = '12px'; c.pad += (W - c.w) / 2; c.w = W; put(c); });
+    const d = Math.min(o[0].h * 0.42, S.height * 0.6 / N), Y = i => cy + (i - N / 2) * d;
+    let deck = shuffle(o);
+    const stack = () => deck.forEach((c, i) => { c.el.style.zIndex = 30 + i; });
+    stack();
+    await moveAll(deck.map((c, i) => ({ c, to: { x: cx, y: Y(i) } })), 450, easeIO);
+    for (let k = 0; k < 3; k++) {
+      const half = Math.ceil(N / 2), A = deck.slice(0, half), B = deck.slice(half);
+      await moveAll([
+        ...A.map((c, i) => ({ c, to: { x: cx - W * 0.72, y: Y(i + N / 4), r: -5 } })),
+        ...B.map((c, i) => ({ c, to: { x: cx + W * 0.72, y: Y(i + N / 4), r: 5 } }))
+      ], 260, easeOut);
+      deck = k < 2 ? A.flatMap((c, i) => B[i] ? [c, B[i]] : [c]) : o.slice();
+      stack();
+      await Promise.all(deck.map(async (c, i) => {
+        await wait(i * 22);
+        if (i % 2 === 0) sfx.tick();
+        await moveAll([{ c, to: { x: cx, y: Y(i), r: 0 } }], 200, easeOut);
+      }));
+      await wait(110);
+    }
+    const rows = openList(final), gap = Math.max(35, Math.min(90, 1800 / N));
+    await Promise.all(o.map(async (c, i) => { await wait(i * gap); sfx.tick(); await seat(c, rows[i], 480); }));
+  }
+
+  async function shuffleWhirl(o, final, S) {
+    const N = o.length, cx = S.left + S.width / 2, cy = S.top + S.height / 2;
+    const st = shuffle(o).map((c, i) => ({ c, x: c.x, y: c.y, a: i / N * Math.PI * 2, k: 0.35 + 0.65 * ((i * 7) % N) / N }));
+    const gone = new Set(), landing = [], gap = Math.max(45, Math.min(95, 1900 / N));
+    let last = 0, q = 0, rows = null;
+    await frames(t => {
+      const e = easeIO(Math.min(1, t / 700)), sec = t / 1000;
+      const ang = sec < 2.2 ? 1.1 * sec * sec : 2.42 * sec + 2.4 * (sec - 2.2);
+      if (t - last > 130) { last = t; sfx.tick(); }
+      if (t > 2700 && !rows) rows = openList(final);
+      while (rows && q < N && t > 2700 + q * gap) { gone.add(o[q]); landing.push(seat(o[q], rows[q], 460)); q++; }
+      st.forEach(v => {
+        const c = v.c;
+        if (gone.has(c)) return;
+        const a = v.a + ang * (1.5 - v.k * 0.5);
+        const X = cx + Math.cos(a) * v.k * S.width * 0.4, Yy = cy + Math.sin(a) * v.k * S.height * 0.38;
+        c.x = v.x + (X - v.x) * e; c.y = v.y + (Yy - v.y) * e;
+        c.r = Math.sin(a * 2) * 12 * e;
+        c.s = 1 - 0.12 * e + 0.16 * Math.sin(a) * e;
+        c.el.style.zIndex = Math.round(80 + Math.sin(a) * 40);
+        put(c);
+      });
+      return q < N;
+    });
+    await Promise.all(landing);
+  }
+
+  async function shuffleDrum(o, final, S) {
+    const drum = document.createElement('img');
+    drum.className = 'big-drum';
+    drum.src = LIB_BY_ID.handdrum.img;
+    try { await drum.decode(); } catch (e) { /* ignore */ }
+    const ratio = (drum.naturalHeight / drum.naturalWidth) || 0.6;
+    const w = Math.min(S.width * 0.66, S.height * 0.5 / ratio), h = w * ratio;
+    const L = S.left + (S.width - w) / 2, T = S.bottom - h - 8;
+    drum.style.cssText = `left:${L}px;top:${T}px;width:${w}px;height:${h}px`;
+    document.body.appendChild(drum);
+    $('stage').classList.add('drumming');
+    void drum.offsetWidth;
+    drum.style.opacity = '1';
+    const spot = () => ({ x: L + w * rnd(0.17, 0.83), y: T + h * rnd(0.14, 0.44), r: rnd(-14, 14) });
+    const hit = () => {
+      sfx.boom();
+      drum.animate([{ transform: 'none' }, { transform: 'translateY(8px) scale(1.03, 0.95)' }, { transform: 'none' }], 220);
+    };
+    await wait(250);
+    await moveAll(o.map(c => ({ c, to: spot() })), 450, t => t * t);
+    // Everyone lands on the same frame as the hit, so nobody rests on the drum
+    for (let k = 0; k < 5; k++) {
+      hit();
+      const H = S.height * (0.18 + k * 0.07);
+      await moveAll(o.map(c => ({ c, to: spot(), arc: H * rnd(0.6, 1.15) })), 560 - k * 15, t => t);
+    }
+    // Final hit: all of them bounce straight off into their spots together
+    hit();
+    const rows = openList(final);
+    $('stage').classList.remove('drumming');
+    drum.style.opacity = '0';
+    await moveAll(o.map((c, i) => ({ c, to: seatOf(c, rows[i]), arc: S.height * 0.22 })), 800, t => t);
+    o.forEach((c, i) => landIn(c, rows[i]));
+    drum.remove();
+  }
+
+  async function randomize() {
+    const present = cfg.s.map((_, j) => j).filter(j => !out.includes(j));
+    if (order || busy || !present.length) return;
+    busy = true;
+    ctx();
+    const veil = $('veil');
+    veil.classList.add('shuffling');
+    $('randomize').style.visibility = 'hidden';
+    renderOrder(null, -1, 'shuffling');
+    $('nowBox').hidden = true;
+    const idx = constrainedOrder(present);
+    const final = idx.map(j => cfg.s[j]);
+    const style = { c: shuffleCards, w: shuffleWhirl, d: shuffleDrum }[cfg.a];
+    if (style) await style(makePieces(idx), final, $('stage').getBoundingClientRect());
+    else await shuffleSlide(idx, final);
 
     busy = false;
     order = final; hist = [];
@@ -1513,7 +1685,7 @@ ${[[30,60],[30,100],[66,36],[100,30],[134,36],[170,60],[170,100]].map(([x,y]) =>
     try { localStorage.setItem('percPicker:muted', muted ? '1' : '0'); } catch (e) { /* ignore */ }
     updateSoundBtn();
   });
-  $('editBtn').addEventListener('click', openSetup);
+  $('editBtn').addEventListener('click', () => { if (!busy) openSetup(); });
 
   /* ----- Fullscreen ----- */
   const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
